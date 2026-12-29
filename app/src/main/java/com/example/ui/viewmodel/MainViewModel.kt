@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.PDLockScreenApplication
 import com.example.data.model.DepthProcessingState
+import com.example.data.model.IntegrationStatusSnapshot
 import com.example.data.model.LockScreenConfig
 import com.example.data.model.SegmentationMode
 import com.example.data.model.SystemStatusSnapshot
@@ -26,6 +27,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class PendingCropRequest(
+    val sourceUri: Uri?,
+    val bitmap: Bitmap,
+    val initialLabel: String,
+    val replaceWallpaperId: String? = null,
+)
+
 data class MainUiState(
     val config: LockScreenConfig = LockScreenConfig(),
     val wallpapers: List<WallpaperItem> = emptyList(),
@@ -34,6 +42,7 @@ data class MainUiState(
     val foregroundBitmap: Bitmap? = null,
     val depthState: DepthProcessingState = DepthProcessingState.Idle,
     val systemStatus: SystemStatusSnapshot = SystemStatusSnapshot(),
+    val integrationStatus: IntegrationStatusSnapshot = IntegrationStatusSnapshot(),
     val cacheSizeBytes: Long = 0L,
     val showLivePreview: Boolean = false,
 )
@@ -51,6 +60,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _depthState = MutableStateFlow<DepthProcessingState>(DepthProcessingState.Idle)
     private val _cacheSizeBytes = MutableStateFlow(0L)
     private val _showLivePreview = MutableStateFlow(false)
+    private val _integrationStatus = MutableStateFlow(
+        LockScreenCompanionService.inspectIntegrationStatus(application, userEnabled = false)
+    )
+    private val _pendingCrop = MutableStateFlow<PendingCropRequest?>(null)
+    val pendingCrop: StateFlow<PendingCropRequest?> = _pendingCrop.asStateFlow()
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
@@ -72,12 +86,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combine(configFlow, wallpapersFlow, systemStatusMonitor.status) { cfg, wps, sys ->
             Triple(cfg, wps, sys)
         },
-        combine(_baseBitmap, _foregroundBitmap, _depthState, _cacheSizeBytes, _showLivePreview) { bg, fg, ds, cache, preview ->
-            listOf(bg, fg, ds, cache, preview)
+        combine(
+            _baseBitmap,
+            _foregroundBitmap,
+            _depthState,
+            _cacheSizeBytes,
+            _showLivePreview,
+        ) { bg, fg, ds, cache, preview ->
+            arrayOf<Any?>(bg, fg, ds, cache, preview)
+        },
+        combine(_integrationStatus, LockScreenCompanionService.isRunning) { snap, running ->
+            snap.copy(isServiceActuallyRunning = running)
         }
-    ) { (cfg, wps, sys), extras ->
+    ) { (cfg, wps, sys), extras, integration ->
         val activeWp = wps.find { it.id == cfg.selectedWallpaperId } ?: wps.firstOrNull()
-        @Suppress("UNCHECKED_CAST")
         MainUiState(
             config = cfg,
             wallpapers = wps,
@@ -86,6 +108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             foregroundBitmap = extras[1] as Bitmap?,
             depthState = extras[2] as DepthProcessingState,
             systemStatus = sys,
+            integrationStatus = integration.copy(userEnabled = cfg.activeCompanionEnabled),
             cacheSizeBytes = extras[3] as Long,
             showLivePreview = extras[4] as Boolean,
         )
@@ -100,15 +123,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshCacheSize()
-        // Automatically process active wallpaper whenever selection or depth parameters change
         viewModelScope.launch {
             combine(configFlow, wallpapersFlow) { cfg, wps ->
                 val active = wps.find { it.id == cfg.selectedWallpaperId } ?: wps.firstOrNull()
                 Pair(cfg, active)
             }.collect { (cfg, active) ->
+                refreshIntegrationStatus(getApplication(), cfg.activeCompanionEnabled)
                 if (active != null) {
                     val sig = "${active.id}|${cfg.depthEffectEnabled}|${cfg.segmentationMode.name}|" +
-                        "${(cfg.maskThreshold * 100).toInt()}|${(cfg.edgeFeatherPx * 10).toInt()}|${cfg.maxProcessingSizePx}"
+                        "${(cfg.maskThreshold * 100).toInt()}|${(cfg.edgeFeatherPx * 10).toInt()}|" +
+                        "${cfg.edgeDecontamination}|${cfg.maxProcessingSizePx}"
                     if (sig != lastProcessedSignature) {
                         lastProcessedSignature = sig
                         processActiveWallpaper(active, cfg, force = false)
@@ -122,6 +146,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             preferencesRepository.updateConfig(transform)
         }
+    }
+
+    fun refreshIntegrationStatus(context: Context, userEnabled: Boolean = configFlow.value.activeCompanionEnabled) {
+        _integrationStatus.value = LockScreenCompanionService.inspectIntegrationStatus(context, userEnabled)
     }
 
     fun selectWallpaper(item: WallpaperItem) {
@@ -143,13 +171,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importWallpaperFromUri(uri: Uri) {
+    fun startGalleryCropImport(uri: Uri) {
         viewModelScope.launch {
-            val imported = wallpaperRepository.importUserWallpaper(uri, "My Photo")
-            if (imported != null) {
+            wallpaperRepository.takePersistableReadPermission(uri)
+            val preview = wallpaperRepository.loadPreviewBitmapFromUri(uri, maxDimPx = 1440)
+            if (preview == null) {
+                _toastEvents.tryEmit("Could not open selected image. Try another photo format.")
+                return@launch
+            }
+            _pendingCrop.value = PendingCropRequest(
+                sourceUri = uri,
+                bitmap = preview,
+                initialLabel = "My Photo",
+                replaceWallpaperId = null,
+            )
+        }
+    }
+
+    fun startReCropActiveWallpaper() {
+        val active = uiState.value.activeWallpaper ?: return
+        viewModelScope.launch {
+            val bm = depthEngine.loadWallpaperBitmap(active, maxSizePx = 1440)
+            if (bm == null) {
+                _toastEvents.tryEmit("Unable to load wallpaper for cropping.")
+                return@launch
+            }
+            _pendingCrop.value = PendingCropRequest(
+                sourceUri = active.sourceUriString?.let { Uri.parse(it) },
+                bitmap = bm,
+                initialLabel = if (active.isBundled) "${active.title} Crop" else active.title,
+                replaceWallpaperId = if (active.isBundled) null else active.id,
+            )
+        }
+    }
+
+    fun cancelPendingCrop() {
+        _pendingCrop.value = null
+    }
+
+    fun confirmCropAndApply(croppedBitmap: Bitmap, label: String) {
+        val req = _pendingCrop.value ?: return
+        _pendingCrop.value = null
+        viewModelScope.launch {
+            val saved = wallpaperRepository.saveCroppedUserWallpaper(
+                sourceUri = req.sourceUri,
+                croppedBitmap = croppedBitmap,
+                label = label,
+                replaceWallpaperId = req.replaceWallpaperId,
+            )
+            if (saved != null) {
+                // Force fresh segmentation on newly cropped image
+                depthEngine.clearCacheForWallpaper(saved.id)
+                lastProcessedSignature = null
                 preferencesRepository.updateConfig { cfg ->
                     cfg.copy(
-                        selectedWallpaperId = imported.id,
+                        selectedWallpaperId = saved.id,
                         segmentationMode = SegmentationMode.AUTO,
                         depthEffectEnabled = true,
                         subjectOffsetX = 0f,
@@ -157,9 +233,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         subjectScale = 1.0f,
                     )
                 }
-                _toastEvents.tryEmit("Photo imported — extracting depth subject")
+                _toastEvents.tryEmit("Photo saved — extracting depth subject")
             } else {
-                _toastEvents.tryEmit("Could not read selected image. Try another photo.")
+                _toastEvents.tryEmit("Could not save cropped wallpaper.")
             }
         }
     }
@@ -168,7 +244,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (item.isBundled) return
         viewModelScope.launch {
             wallpaperRepository.deleteUserWallpaper(item.id)
-            depthEngine.clearManualCutout(item.id)
+            depthEngine.clearCacheForWallpaper(item.id)
             if (configFlow.value.selectedWallpaperId == item.id) {
                 val fallback = wallpaperRepository.curatedWallpapers.first()
                 selectWallpaper(fallback)
@@ -203,6 +279,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     coveragePercent = 0,
                     autoClockDark = autoDark,
                     hasManualEdits = true,
+                    fromCache = false,
                 )
                 refreshCacheSize()
                 _toastEvents.tryEmit("Manual mask saved")
@@ -230,14 +307,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 if (enabled) {
                     LockScreenCompanionService.start(context)
-                    _toastEvents.tryEmit("Active lock screen companion started")
+                    _toastEvents.tryEmit("Active lock screen integration started")
                 } else {
                     LockScreenCompanionService.stop(context)
-                    _toastEvents.tryEmit("Active lock screen companion stopped")
+                    _toastEvents.tryEmit("Active lock screen integration stopped")
                 }
             } catch (_: Exception) {
                 _toastEvents.tryEmit("Unable to start companion service on this Android build.")
             }
+            refreshIntegrationStatus(context, enabled)
         }
     }
 
@@ -303,6 +381,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 threshold = cfg.maskThreshold,
                 featherPx = cfg.edgeFeatherPx,
                 maxSizePx = cfg.maxProcessingSizePx,
+                edgeDecontamination = cfg.edgeDecontamination,
                 forceReprocess = force,
             )
             _depthState.value = result

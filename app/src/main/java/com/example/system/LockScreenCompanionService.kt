@@ -1,5 +1,6 @@
 package com.example.system
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,25 +13,30 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.model.IntegrationStatusSnapshot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Foreground companion service that listens for ACTION_SCREEN_ON broadcasts
- * when the user explicitly opts into Active Lock Screen Mode.
+ * Foreground companion service listening for ACTION_SCREEN_ON and ACTION_SCREEN_OFF
+ * broadcasts when the user explicitly opts into PD Lock Screen Integration.
  *
- * Platform Limitation (Android 10+ / Samsung One UI):
- * Third-party apps cannot completely replace Android Keyguard or suppress
- * Samsung's trusted lock screen. Using a low-priority foreground service with
- * full-screen intent notification is the most reliable supported mechanism.
+ * Exposes a genuine live `isRunning` StateFlow so the UI never reports "Enabled & Running"
+ * when Android or Samsung One UI has stopped the service.
  */
 class LockScreenCompanionService : Service() {
 
-    private val screenOnReceiver = object : BroadcastReceiver() {
+    private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_ON) {
-                presentLockScreenActivity(context)
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON -> presentLockScreenActivity(context)
+                Intent.ACTION_SCREEN_OFF -> cancelWakeNotification(context)
             }
         }
     }
@@ -39,7 +45,8 @@ class LockScreenCompanionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        _isRunning.value = true
+        createNotificationChannels()
         val notification = buildPersistentNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
@@ -52,11 +59,14 @@ class LockScreenCompanionService : Service() {
         }
 
         if (!receiverRegistered) {
-            val filter = IntentFilter(Intent.ACTION_SCREEN_ON)
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(screenOnReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
-                registerReceiver(screenOnReceiver, filter)
+                registerReceiver(screenReceiver, filter)
             }
             receiverRegistered = true
         }
@@ -67,13 +77,16 @@ class LockScreenCompanionService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        _isRunning.value = true
         return START_STICKY
     }
 
     override fun onDestroy() {
+        _isRunning.value = false
+        cancelWakeNotification(this)
         if (receiverRegistered) {
             try {
-                unregisterReceiver(screenOnReceiver)
+                unregisterReceiver(screenReceiver)
             } catch (_: Exception) {}
             receiverRegistered = false
         }
@@ -98,33 +111,37 @@ class LockScreenCompanionService : Service() {
                 fullScreenIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            // Attempt direct start (allowed when screen turns on in foreground service on Android 9 and some OEM builds)
-            try {
-                context.startActivity(fullScreenIntent)
-            } catch (_: Exception) {
-                // Fall back to full-screen intent notification per Android 10+ background launch rules.
-            }
+
+            // Post high-priority full-screen intent notification first (supported path on Android 10+)
             val nm = context.getSystemService(NotificationManager::class.java)
-            val wakeNotif = NotificationCompat.Builder(context, CHANNEL_ID)
+            val wakeNotif = NotificationCompat.Builder(context, WAKE_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(getString(R.string.app_name))
                 .setContentText(getString(R.string.swipe_up_to_unlock))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .setFullScreenIntent(pendingIntent, true)
                 .setContentIntent(pendingIntent)
                 .build()
             nm?.notify(WAKE_NOTIFICATION_ID, wakeNotif)
+
+            // Also attempt direct activity launch if system permits (e.g., unlocked/OEM rules)
+            try {
+                context.startActivity(fullScreenIntent)
+            } catch (_: Exception) {
+                // Full-screen notification above handles presentation gracefully
+            }
         } catch (_: Exception) {
-            // Never crash service on restricted OEM background policies
+            // Never crash service under strict OEM background policies
         }
     }
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java) ?: return
-            val channel = NotificationChannel(
+            val serviceChannel = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notification_channel_name),
                 NotificationManager.IMPORTANCE_LOW
@@ -132,7 +149,19 @@ class LockScreenCompanionService : Service() {
                 description = getString(R.string.notification_channel_desc)
                 setShowBadge(false)
             }
-            nm.createNotificationChannel(channel)
+            val wakeChannel = NotificationChannel(
+                WAKE_CHANNEL_ID,
+                "PD Lock Screen Wake Display",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Presents PD Lock Screen when the display wakes in Active Mode."
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(serviceChannel)
+            nm.createNotificationChannel(wakeChannel)
         }
     }
 
@@ -157,10 +186,47 @@ class LockScreenCompanionService : Service() {
 
     companion object {
         const val CHANNEL_ID = "pd_lock_screen_service_channel"
+        const val WAKE_CHANNEL_ID = "pd_lock_screen_wake_channel"
         const val NOTIFICATION_ID = 4101
         const val WAKE_NOTIFICATION_ID = 4102
         const val REQ_FULL_SCREEN = 4103
         const val ACTION_STOP = "com.example.action.STOP_LOCK_COMPANION"
+
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        fun cancelWakeNotification(context: Context) {
+            try {
+                val nm = context.getSystemService(NotificationManager::class.java)
+                nm?.cancel(WAKE_NOTIFICATION_ID)
+            } catch (_: Exception) {}
+        }
+
+        fun inspectIntegrationStatus(context: Context, userEnabled: Boolean): IntegrationStatusSnapshot {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            val pm = context.getSystemService(PowerManager::class.java)
+            val km = context.getSystemService(KeyguardManager::class.java)
+
+            val notifAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+            val batteryUnrestricted = try {
+                pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+            } catch (_: Exception) {
+                false
+            }
+            val fullScreenAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                nm?.canUseFullScreenIntent() == true
+            } else {
+                true
+            }
+            return IntegrationStatusSnapshot(
+                userEnabled = userEnabled,
+                isServiceActuallyRunning = _isRunning.value,
+                areNotificationsAllowed = notifAllowed,
+                isBatteryUnrestricted = batteryUnrestricted,
+                canUseFullScreenIntent = fullScreenAllowed,
+                isDeviceKeyguardSecure = km?.isKeyguardSecure == true,
+            )
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, LockScreenCompanionService::class.java)
@@ -174,6 +240,7 @@ class LockScreenCompanionService : Service() {
         fun stop(context: Context) {
             val intent = Intent(context, LockScreenCompanionService::class.java)
             context.stopService(intent)
+            _isRunning.value = false
         }
     }
 }

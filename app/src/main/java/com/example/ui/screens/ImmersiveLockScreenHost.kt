@@ -129,14 +129,15 @@ fun ImmersiveLockScreenHost(
             extraBlurAmount = if (showAuthGate) 16f else (rawDragProgress * 8f),
         )
 
-        // Custom genuine system status bar
+        // Custom genuine system status bar (uses display cutout safe margin without layout shift)
         if (config.showCustomStatusBar && !showAuthGate) {
             StatusInfoBar(
                 status = systemStatus,
+                config = config,
                 tintColor = statusTint,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding(),
+                    .padding(top = 6.dp),
             )
         }
 

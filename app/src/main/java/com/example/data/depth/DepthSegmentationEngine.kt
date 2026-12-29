@@ -16,11 +16,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.resume
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Orchestrates on-device foreground extraction, alpha refinement, feathering,
- * manual touch-up masks, and disk caching optimized for Samsung Galaxy S9+ (API 29).
+ * edge decontamination (de-halo), manual touch-up masks, and disk caching
+ * optimized for Samsung Galaxy S9+ (Android 10 / API 29).
  */
 class DepthSegmentationEngine(
     private val context: Context,
@@ -32,6 +35,7 @@ class DepthSegmentationEngine(
     private val segmenter by lazy {
         val options = SelfieSegmenterOptions.Builder()
             .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+            .enableRawSizeMask()
             .build()
         Segmentation.getClient(options)
     }
@@ -43,8 +47,10 @@ class DepthSegmentationEngine(
         threshold: Float,
         featherPx: Float,
         maxSizePx: Int,
+        edgeDecontamination: Boolean = true,
         forceReprocess: Boolean = false,
     ): DepthProcessingState = withContext(Dispatchers.Default) {
+        val startMs = System.currentTimeMillis()
         val baseBitmap = loadWallpaperBitmap(item, maxSizePx)
             ?: return@withContext DepthProcessingState.Error("Unable to load wallpaper image.")
 
@@ -61,17 +67,21 @@ class DepthSegmentationEngine(
         val manualFile = File(manualOverrideDir, "${item.id}_manual.png")
         val hasManualEdits = manualFile.exists() && manualFile.length() > 0L
 
-        val cacheKey = buildCacheKey(item.id, mode, threshold, featherPx, maxSizePx)
+        val cacheKey = buildCacheKey(item.id, mode, threshold, featherPx, edgeDecontamination, maxSizePx)
         val cachedMaskFile = File(cacheDir, "$cacheKey.png")
-        if (!forceReprocess && hasManualEdits && cachedMaskFile.exists()) {
+
+        // Instant cached reuse — never re-runs expensive ML Kit on screen wake
+        if (!forceReprocess && hasManualEdits) {
             baseBitmap.recycle()
             return@withContext DepthProcessingState.Ready(
                 wallpaperId = item.id,
                 foregroundMaskPath = manualFile.absolutePath,
-                engineUsed = "Manual Refined",
+                engineUsed = "Manual Refined (Cached)",
                 coveragePercent = 0,
                 autoClockDark = autoClockDark,
                 hasManualEdits = true,
+                processingTimeMs = System.currentTimeMillis() - startMs,
+                fromCache = true,
             )
         }
         if (!forceReprocess && cachedMaskFile.exists() && cachedMaskFile.length() > 0L) {
@@ -82,7 +92,9 @@ class DepthSegmentationEngine(
                 engineUsed = mode.label + " (Cached)",
                 coveragePercent = 0,
                 autoClockDark = autoClockDark,
-                hasManualEdits = hasManualEdits,
+                hasManualEdits = false,
+                processingTimeMs = System.currentTimeMillis() - startMs,
+                fromCache = true,
             )
         }
 
@@ -96,7 +108,7 @@ class DepthSegmentationEngine(
                 val mlResult = runMlKitSelfieSegmentation(baseBitmap)
                 if (mlResult != null) {
                     val mlCoverage = computeCoveragePercent(mlResult, threshold)
-                    if (mlCoverage in 6..90) {
+                    if (mlCoverage in 5..91) {
                         maskFloats = mlResult
                         coverage = mlCoverage
                         engineName = "ML Kit Selfie Segmentation"
@@ -117,7 +129,7 @@ class DepthSegmentationEngine(
             if (maskFloats == null) {
                 baseBitmap.recycle()
                 return@withContext DepthProcessingState.Fallback(
-                    reason = "No clear isolated subject detected for Depth Effect.",
+                    reason = "No clear foreground subject detected. Standard clock applied.",
                     autoClockDark = autoClockDark,
                 )
             }
@@ -130,7 +142,11 @@ class DepthSegmentationEngine(
                 featherPx = featherPx,
             )
 
-            val foregroundCutout = composeForegroundCutout(baseBitmap, refinedMask)
+            val foregroundCutout = composeForegroundCutout(
+                source = baseBitmap,
+                alphaMask = refinedMask,
+                decontaminateEdges = edgeDecontamination,
+            )
             writePngAtomically(foregroundCutout, cachedMaskFile)
             foregroundCutout.recycle()
             baseBitmap.recycle()
@@ -146,14 +162,16 @@ class DepthSegmentationEngine(
                 coveragePercent = coverage,
                 autoClockDark = autoClockDark,
                 hasManualEdits = false,
+                processingTimeMs = System.currentTimeMillis() - startMs,
+                fromCache = false,
             )
         } catch (_: OutOfMemoryError) {
             baseBitmap.recycle()
-            DepthProcessingState.Error("Low memory while processing image. Try lowering quality in Settings.")
+            DepthProcessingState.Error("Low memory while processing image. Lower resolution in Settings.")
         } catch (_: Exception) {
             baseBitmap.recycle()
             DepthProcessingState.Fallback(
-                reason = "Segmentation could not complete; showing standard lock clock.",
+                reason = "Segmentation could not complete; showing standard clock.",
                 autoClockDark = autoClockDark,
             )
         }
@@ -179,6 +197,12 @@ class DepthSegmentationEngine(
     suspend fun clearManualCutout(itemId: String) = withContext(Dispatchers.IO) {
         val file = File(manualOverrideDir, "${itemId}_manual.png")
         if (file.exists()) file.delete()
+    }
+
+    suspend fun clearCacheForWallpaper(itemId: String) = withContext(Dispatchers.IO) {
+        cacheDir.listFiles()?.filter { it.name.startsWith("${itemId}_") }?.forEach { it.delete() }
+        val manual = File(manualOverrideDir, "${itemId}_manual.png")
+        if (manual.exists()) manual.delete()
     }
 
     suspend fun clearCache(): Long = withContext(Dispatchers.IO) {
@@ -275,13 +299,12 @@ class DepthSegmentationEngine(
         threshold: Float,
         featherPx: Float,
     ): FloatArray {
-        val band = 0.085f
+        val band = 0.075f
         val low = (threshold - band).coerceIn(0f, 0.95f)
         val high = (threshold + band).coerceIn(low + 0.02f, 1f)
         val range = high - low
         val alpha = FloatArray(confidence.size) { i ->
             val t = ((confidence[i] - low) / range).coerceIn(0f, 1f)
-            // Smoothstep for natural transition without harsh jagged stair-stepping
             t * t * (3f - 2f * t)
         }
         val radius = featherPx.roundToInt().coerceIn(0, 6)
@@ -302,19 +325,61 @@ class DepthSegmentationEngine(
         return if (total > 0) ((count * 100f) / total).roundToInt() else 0
     }
 
-    private fun composeForegroundCutout(source: Bitmap, alphaMask: FloatArray): Bitmap {
+    /**
+     * Composites foreground RGBA cutout with optional edge color decontamination
+     * to suppress bright sky fringes / white outlines around hair and shoulders.
+     */
+    internal fun composeForegroundCutout(
+        source: Bitmap,
+        alphaMask: FloatArray,
+        decontaminateEdges: Boolean,
+    ): Bitmap {
         val w = source.width
         val h = source.height
         val srcPixels = IntArray(w * h)
         source.getPixels(srcPixels, 0, w, 0, 0, w, h)
         val outPixels = IntArray(w * h)
-        for (i in srcPixels.indices) {
-            val a = (alphaMask[i].coerceIn(0f, 1f) * 255f).roundToInt()
-            if (a == 0) {
-                outPixels[i] = 0x00000000
-            } else {
-                val rgb = srcPixels[i] and 0x00FFFFFF
-                outPixels[i] = (a shl 24) or rgb
+
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                val i = row + x
+                val rawA = alphaMask[i].coerceIn(0f, 1f)
+                // Suppress faint background bleed below 6% alpha
+                val effectiveA = if (rawA < 0.06f) 0f else rawA
+                val aInt = (effectiveA * 255f).roundToInt()
+                if (aInt == 0) {
+                    outPixels[i] = 0x00000000
+                    continue
+                }
+
+                var rgb = srcPixels[i] and 0x00FFFFFF
+                if (decontaminateEdges && effectiveA < 0.90f && x in 1 until (w - 1) && y in 1 until (h - 1)) {
+                    // Gently pull translucent edge pixel color toward its highest-alpha solid neighbor
+                    var bestA = effectiveA
+                    var bestRgb = rgb
+                    val neighbors = intArrayOf(i - 1, i + 1, i - w, i + w)
+                    for (n in neighbors) {
+                        if (alphaMask[n] > bestA + 0.14f) {
+                            bestA = alphaMask[n]
+                            bestRgb = srcPixels[n] and 0x00FFFFFF
+                        }
+                    }
+                    if (bestRgb != rgb) {
+                        val mix = ((0.92f - effectiveA) * 0.55f).coerceIn(0f, 0.50f)
+                        val r0 = (rgb shr 16) and 0xFF
+                        val g0 = (rgb shr 8) and 0xFF
+                        val b0 = rgb and 0xFF
+                        val r1 = (bestRgb shr 16) and 0xFF
+                        val g1 = (bestRgb shr 8) and 0xFF
+                        val b1 = bestRgb and 0xFF
+                        val r = min(255, max(0, (r0 + (r1 - r0) * mix).roundToInt()))
+                        val g = min(255, max(0, (g0 + (g1 - g0) * mix).roundToInt()))
+                        val b = min(255, max(0, (b0 + (b1 - b0) * mix).roundToInt()))
+                        rgb = (r shl 16) or (g shl 8) or b
+                    }
+                }
+                outPixels[i] = (aInt shl 24) or rgb
             }
         }
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
@@ -341,10 +406,12 @@ class DepthSegmentationEngine(
         mode: SegmentationMode,
         threshold: Float,
         featherPx: Float,
+        decontaminate: Boolean,
         maxSizePx: Int,
     ): String {
         val tInt = (threshold * 100).roundToInt()
         val fInt = (featherPx * 10).roundToInt()
-        return "${wallpaperId}_${mode.name}_${tInt}_${fInt}_$maxSizePx"
+        val dTag = if (decontaminate) "dh1" else "dh0"
+        return "${wallpaperId}_${mode.name}_${tInt}_${fInt}_${dTag}_$maxSizePx"
     }
 }

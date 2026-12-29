@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val pendingCrop by viewModel.pendingCrop.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
             var activeDestination by remember { mutableStateOf(AppDestination.PREVIEW) }
 
@@ -101,6 +102,18 @@ class MainActivity : ComponentActivity() {
 
             PDLockScreenTheme(accentPreset = uiState.config.accentPreset) {
                 val accentColor = Color(uiState.config.accentPreset.colorHex)
+
+                pendingCrop?.let { cropReq ->
+                    com.example.ui.components.WallpaperCropDialog(
+                        sourceBitmap = cropReq.bitmap,
+                        initialLabel = cropReq.initialLabel,
+                        accentColor = accentColor,
+                        onConfirmCrop = { cropped, label ->
+                            viewModel.confirmCropAndApply(cropped, label)
+                        },
+                        onDismiss = { viewModel.cancelPendingCrop() },
+                    )
+                }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -196,7 +209,8 @@ class MainActivity : ComponentActivity() {
                                             selectedWallpaperId = uiState.config.selectedWallpaperId,
                                             accentColor = accentColor,
                                             onSelectWallpaper = viewModel::selectWallpaper,
-                                            onImportPhotoUri = viewModel::importWallpaperFromUri,
+                                            onImportPhotoUri = viewModel::startGalleryCropImport,
+                                            onReCropActive = viewModel::startReCropActiveWallpaper,
                                             onDeleteCustomWallpaper = viewModel::deleteUserWallpaper,
                                         )
 
@@ -220,10 +234,14 @@ class MainActivity : ComponentActivity() {
 
                                         AppDestination.SETTINGS -> SettingsAndAboutScreen(
                                             config = uiState.config,
+                                            integrationStatus = uiState.integrationStatus,
                                             cacheSizeBytes = uiState.cacheSizeBytes,
                                             onUpdateConfig = viewModel::updateConfig,
                                             onToggleCompanion = { enabled ->
                                                 viewModel.toggleCompanionService(this@MainActivity, enabled)
+                                            },
+                                            onRefreshIntegration = {
+                                                viewModel.refreshIntegrationStatus(this@MainActivity)
                                             },
                                             onClearCache = viewModel::clearDepthCache,
                                             onResetSettings = viewModel::resetCustomizations,
@@ -266,6 +284,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.systemStatusMonitor.startMonitoring()
+        viewModel.refreshIntegrationStatus(this)
     }
 
     override fun onPause() {

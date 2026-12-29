@@ -146,17 +146,30 @@ fun PreviewHomeScreen(
                 }
             }
 
-            // Status pill indicating live Active Companion mode
+            // Status pill driven by genuine live service + permission health
+            val health = uiState.integrationStatus.health
+            val pillColor = when (health) {
+                com.example.data.model.IntegrationHealth.ENABLED_RUNNING -> EmeraldStatus
+                com.example.data.model.IntegrationHealth.ENABLED_STOPPED,
+                com.example.data.model.IntegrationHealth.NEEDS_SETUP -> AmberStatus
+                com.example.data.model.IntegrationHealth.DISABLED -> SlateTextMuted
+            }
+            val pillText = when (health) {
+                com.example.data.model.IntegrationHealth.ENABLED_RUNNING -> "Running"
+                com.example.data.model.IntegrationHealth.ENABLED_STOPPED -> "Stopped"
+                com.example.data.model.IntegrationHealth.NEEDS_SETUP -> "Setup"
+                com.example.data.model.IntegrationHealth.DISABLED -> "Standby"
+            }
             Surface(
                 shape = RoundedCornerShape(50),
-                color = if (config.activeCompanionEnabled) {
-                    EmeraldStatus.copy(alpha = 0.16f)
-                } else {
+                color = if (health == com.example.data.model.IntegrationHealth.DISABLED) {
                     NavySurfaceElevated
+                } else {
+                    pillColor.copy(alpha = 0.16f)
                 },
                 border = BorderStroke(
                     1.dp,
-                    if (config.activeCompanionEnabled) EmeraldStatus.copy(alpha = 0.55f) else NavyOutline
+                    if (health == com.example.data.model.IntegrationHealth.DISABLED) NavyOutline else pillColor.copy(alpha = 0.55f)
                 ),
             ) {
                 Row(
@@ -167,11 +180,11 @@ fun PreviewHomeScreen(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(if (config.activeCompanionEnabled) EmeraldStatus else SlateTextMuted)
+                            .background(pillColor)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (config.activeCompanionEnabled) "Active" else "Standby",
+                        text = pillText,
                         color = PureWhite,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -217,6 +230,7 @@ fun PreviewHomeScreen(
                 if (config.showCustomStatusBar) {
                     StatusInfoBar(
                         status = uiState.systemStatus,
+                        config = config,
                         tintColor = if (autoDark) DarkInkClock else PureWhite,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -392,7 +406,12 @@ private fun DepthStatusBanner(
             EmeraldStatus.copy(alpha = 0.14f),
             Icons.Rounded.CheckCircle,
             if (depthState.hasManualEdits) "Depth Active · Refined" else "Depth Active",
-            depthState.engineUsed,
+            buildString {
+                append(depthState.engineUsed)
+                if (depthState.processingTimeMs > 0L) {
+                    append(" · ${depthState.processingTimeMs} ms")
+                }
+            },
         )
         is DepthProcessingState.Processing -> Quad(
             accentColor.copy(alpha = 0.14f),

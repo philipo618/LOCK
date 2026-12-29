@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -21,15 +22,18 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.PDLockScreenApplication
 import com.example.data.model.DepthProcessingState
+import com.example.data.model.LockScreenConfig
 import com.example.ui.screens.ImmersiveLockScreenHost
 import com.example.ui.theme.PDLockScreenTheme
 
 /**
  * Dedicated full-screen lock screen presentation Activity.
  *
- * Uses supported Android 10 (API 29) APIs:
+ * Android 10 (API 29 / Samsung Galaxy S9+) integration:
  * - setShowWhenLocked(true) & setTurnScreenOn(true)
- * - KeyguardManager.requestDismissKeyguard() so Samsung's trusted lock screen stays respected.
+ * - Dual immersive sticky status-bar hiding (WindowInsetsControllerCompat + legacy API 24-29 flags)
+ * - KeyguardManager.requestDismissKeyguard() so Samsung's trusted lock screen stays respected
+ * - Instant reuse of cached foreground cutouts (no expensive ML Kit re-run on wake)
  */
 class LockScreenActivity : ComponentActivity() {
 
@@ -37,14 +41,14 @@ class LockScreenActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         configureLockScreenWindow()
         enableEdgeToEdge()
-        hideSystemBars()
+        hideSystemBarsImmersive()
 
         val app = application as PDLockScreenApplication
         val container = app.container
 
         setContent {
             val config by container.preferencesRepository.configFlow.collectAsStateWithLifecycle(
-                initialValue = com.example.data.model.LockScreenConfig()
+                initialValue = LockScreenConfig()
             )
             val wallpapers by container.wallpaperRepository.allWallpapersFlow.collectAsStateWithLifecycle(
                 initialValue = container.wallpaperRepository.curatedWallpapers
@@ -59,7 +63,14 @@ class LockScreenActivity : ComponentActivity() {
                 wallpapers.find { it.id == config.selectedWallpaperId } ?: wallpapers.firstOrNull()
             }
 
-            LaunchedEffect(activeWallpaper?.id, config.depthEffectEnabled, config.segmentationMode, config.maskThreshold, config.edgeFeatherPx) {
+            LaunchedEffect(
+                activeWallpaper?.id,
+                config.depthEffectEnabled,
+                config.segmentationMode,
+                config.maskThreshold,
+                config.edgeFeatherPx,
+                config.edgeDecontamination,
+            ) {
                 val wp = activeWallpaper ?: return@LaunchedEffect
                 baseBitmap = container.depthSegmentationEngine.loadWallpaperBitmap(wp, config.maxProcessingSizePx)
                 val state = container.depthSegmentationEngine.processWallpaper(
@@ -69,6 +80,8 @@ class LockScreenActivity : ComponentActivity() {
                     threshold = config.maskThreshold,
                     featherPx = config.edgeFeatherPx,
                     maxSizePx = config.maxProcessingSizePx,
+                    edgeDecontamination = config.edgeDecontamination,
+                    forceReprocess = false, // Always prefer cached mask on wake
                 )
                 depthState = state
                 fgBitmap = if (state is DepthProcessingState.Ready) {
@@ -94,11 +107,24 @@ class LockScreenActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        hideSystemBarsImmersive()
+    }
+
     override fun onResume() {
         super.onResume()
+        LockScreenCompanionService.cancelWakeNotification(this)
         val app = application as PDLockScreenApplication
         app.container.systemStatusMonitor.startMonitoring()
-        hideSystemBars()
+        hideSystemBarsImmersive()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hideSystemBarsImmersive()
+        }
     }
 
     override fun onPause() {
@@ -118,18 +144,33 @@ class LockScreenActivity : ComponentActivity() {
                     WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
     }
 
-    private fun hideSystemBars() {
+    private fun hideSystemBarsImmersive() {
+        // Modern WindowInsetsControllerCompat (Android 11+ & AndroidX compat)
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+
+        // Explicit Android 10 (API 29) sticky immersive flags so Samsung One UI hides status bar without layout jump
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                )
+        }
     }
 
     private fun requestSystemUnlockAndFinish() {
@@ -148,7 +189,7 @@ class LockScreenActivity : ComponentActivity() {
                         }
 
                         override fun onDismissCancelled() {
-                            // Keep custom screen visible if native Keyguard was cancelled.
+                            hideSystemBarsImmersive()
                         }
                     }
                 )

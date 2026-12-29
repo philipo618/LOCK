@@ -18,6 +18,7 @@ import com.example.data.model.DateFormatOption
 import com.example.data.model.GestureSensitivity
 import com.example.data.model.LockScreenConfig
 import com.example.data.model.SegmentationMode
+import com.example.data.model.StatusBarStyle
 import com.example.data.model.UnlockLightStyle
 import com.example.data.model.UnlockMethod
 import kotlinx.coroutines.flow.Flow
@@ -50,7 +51,14 @@ class LockScreenPreferencesRepository(private val context: Context) {
         val USE_24H = booleanPreferencesKey("use_24h")
         val SHOW_DATE = booleanPreferencesKey("show_date")
         val DATE_FORMAT = stringPreferencesKey("date_format")
+        val EDGE_DECONTAMINATION = booleanPreferencesKey("edge_decontamination")
         val SHOW_STATUS_BAR = booleanPreferencesKey("show_status_bar")
+        val SHOW_STATUS_CARRIER = booleanPreferencesKey("show_status_carrier")
+        val SHOW_STATUS_NETWORK = booleanPreferencesKey("show_status_network")
+        val SHOW_STATUS_BAT_PCT = booleanPreferencesKey("show_status_bat_pct")
+        val SHOW_STATUS_BAT_ICON = booleanPreferencesKey("show_status_bat_icon")
+        val SHOW_STATUS_TIME = booleanPreferencesKey("show_status_time")
+        val STATUS_BAR_STYLE = stringPreferencesKey("status_bar_style")
         val SHOW_SHORTCUTS = booleanPreferencesKey("show_shortcuts")
         val SHOW_CAPTION = booleanPreferencesKey("show_caption")
         val CAPTION_TEXT = stringPreferencesKey("caption_text")
@@ -109,7 +117,14 @@ class LockScreenPreferencesRepository(private val context: Context) {
             prefs[Keys.USE_24H] = updated.use24HourFormat
             prefs[Keys.SHOW_DATE] = updated.showDate
             prefs[Keys.DATE_FORMAT] = updated.dateFormat.name
+            prefs[Keys.EDGE_DECONTAMINATION] = updated.edgeDecontamination
             prefs[Keys.SHOW_STATUS_BAR] = updated.showCustomStatusBar
+            prefs[Keys.SHOW_STATUS_CARRIER] = updated.showStatusCarrier
+            prefs[Keys.SHOW_STATUS_NETWORK] = updated.showStatusNetwork
+            prefs[Keys.SHOW_STATUS_BAT_PCT] = updated.showStatusBatteryPercent
+            prefs[Keys.SHOW_STATUS_BAT_ICON] = updated.showStatusBatteryIcon
+            prefs[Keys.SHOW_STATUS_TIME] = updated.showStatusTime
+            prefs[Keys.STATUS_BAR_STYLE] = updated.statusBarStyle.name
             prefs[Keys.SHOW_SHORTCUTS] = updated.showShortcuts
             prefs[Keys.SHOW_CAPTION] = updated.showCaptionTag
             prefs[Keys.CAPTION_TEXT] = updated.captionText.take(40)
@@ -149,6 +164,7 @@ class LockScreenPreferencesRepository(private val context: Context) {
             segmentationMode = safeEnum(prefs[Keys.SEG_MODE], SegmentationMode.AUTO),
             maskThreshold = prefs[Keys.MASK_THRESHOLD] ?: 0.48f,
             edgeFeatherPx = prefs[Keys.EDGE_FEATHER] ?: 3.0f,
+            edgeDecontamination = prefs[Keys.EDGE_DECONTAMINATION] ?: true,
             subjectScale = prefs[Keys.SUBJECT_SCALE] ?: 1.0f,
             subjectOffsetX = prefs[Keys.SUBJECT_OFFSET_X] ?: 0f,
             subjectOffsetY = prefs[Keys.SUBJECT_OFFSET_Y] ?: 0f,
@@ -163,6 +179,12 @@ class LockScreenPreferencesRepository(private val context: Context) {
             showDate = prefs[Keys.SHOW_DATE] ?: true,
             dateFormat = safeEnum(prefs[Keys.DATE_FORMAT], DateFormatOption.SHORT_DAY),
             showCustomStatusBar = prefs[Keys.SHOW_STATUS_BAR] ?: true,
+            showStatusCarrier = prefs[Keys.SHOW_STATUS_CARRIER] ?: true,
+            showStatusNetwork = prefs[Keys.SHOW_STATUS_NETWORK] ?: true,
+            showStatusBatteryPercent = prefs[Keys.SHOW_STATUS_BAT_PCT] ?: true,
+            showStatusBatteryIcon = prefs[Keys.SHOW_STATUS_BAT_ICON] ?: true,
+            showStatusTime = prefs[Keys.SHOW_STATUS_TIME] ?: false,
+            statusBarStyle = safeEnum(prefs[Keys.STATUS_BAR_STYLE], StatusBarStyle.MINIMAL),
             showShortcuts = prefs[Keys.SHOW_SHORTCUTS] ?: true,
             showCaptionTag = prefs[Keys.SHOW_CAPTION] ?: true,
             captionText = prefs[Keys.CAPTION_TEXT] ?: "",

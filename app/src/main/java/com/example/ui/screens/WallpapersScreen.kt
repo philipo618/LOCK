@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -68,12 +67,14 @@ fun WallpapersScreen(
     accentColor: Color,
     onSelectWallpaper: (WallpaperItem) -> Unit,
     onImportPhotoUri: (Uri) -> Unit,
+    onReCropActive: () -> Unit,
     onDeleteCustomWallpaper: (WallpaperItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Zero-permission Android Photo Picker per Google Play policy
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
+    // ACTION_OPEN_DOCUMENT supports persistable URI read permissions cleanly on Android 10 (API 29)
+    // without requiring broad storage permissions (READ_EXTERNAL_STORAGE / READ_MEDIA_IMAGES).
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
             if (uri != null) onImportPhotoUri(uri)
         }
@@ -95,69 +96,76 @@ fun WallpapersScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Pick a portrait or clear foreground subject for the best layered clock effect. Processed 100% locally.",
+                    text = "Upload your own portrait, selfie, or object photo from Gallery. Cropped, segmented, and cached 100% locally on device.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SlateTextMuted,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Import card using Photo Picker
+                // Import card using ACTION_OPEN_DOCUMENT
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = NavyDeep,
                     border = BorderStroke(1.dp, accentColor.copy(alpha = 0.48f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(accentColor.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AddPhotoAlternate,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Use Your Own Photo",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = PureWhite,
-                            )
-                            Text(
-                                text = "Uses Android Photo Picker · No storage permission",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateTextMuted,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                photoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accentColor.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(24.dp),
                                 )
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("pick_photo_button"),
-                        ) {
-                            Text("Choose", fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Select Real Photo from Gallery",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = PureWhite,
+                                )
+                                Text(
+                                    text = "ACTION_OPEN_DOCUMENT · Persistable URI · No storage permission",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateTextMuted,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = {
+                                    openDocumentLauncher.launch(arrayOf("image/*"))
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1.3f).testTag("pick_photo_button"),
+                            ) {
+                                Text("Open Gallery", fontWeight = FontWeight.SemiBold)
+                            }
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onReCropActive,
+                                border = BorderStroke(1.dp, NavyOutline),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).testTag("recrop_active_button"),
+                            ) {
+                                Text("Crop Current")
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Curated & Imported (${wallpapers.size})",
+                    text = "Curated & Uploaded (${wallpapers.size})",
                     style = MaterialTheme.typography.titleSmall,
                     color = SlateTextMuted,
                     modifier = Modifier.padding(top = 8.dp),

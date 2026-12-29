@@ -74,6 +74,36 @@ enum class ClockColorMode(val label: String) {
     OBSIDIAN("Dark Ink"),
 }
 
+enum class StatusBarStyle(val label: String) {
+    MINIMAL("Minimal"),
+    FROSTED_PILL("Frosted Pill"),
+    BOLD_OLED("Bold OLED"),
+}
+
+enum class IntegrationHealth(val label: String) {
+    ENABLED_RUNNING("Enabled & Running"),
+    ENABLED_STOPPED("Enabled · Service Stopped"),
+    NEEDS_SETUP("Needs Permissions"),
+    DISABLED("Disabled"),
+}
+
+data class IntegrationStatusSnapshot(
+    val userEnabled: Boolean = false,
+    val isServiceActuallyRunning: Boolean = false,
+    val areNotificationsAllowed: Boolean = true,
+    val isBatteryUnrestricted: Boolean = false,
+    val canUseFullScreenIntent: Boolean = true,
+    val isDeviceKeyguardSecure: Boolean = false,
+) {
+    val health: IntegrationHealth
+        get() = when {
+            !userEnabled -> IntegrationHealth.DISABLED
+            !areNotificationsAllowed || !canUseFullScreenIntent -> IntegrationHealth.NEEDS_SETUP
+            isServiceActuallyRunning -> IntegrationHealth.ENABLED_RUNNING
+            else -> IntegrationHealth.ENABLED_STOPPED
+        }
+}
+
 @Serializable
 data class WallpaperItem(
     val id: String,
@@ -82,6 +112,9 @@ data class WallpaperItem(
     val isBundled: Boolean,
     val drawableName: String? = null,
     val localFilePath: String? = null,
+    val sourceUriString: String? = null,
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
     val recommendedMode: String = SegmentationMode.AUTO.name,
     val defaultClockYOffset: Float = 0.0f,
     val defaultSubjectScale: Float = 1.0f,
@@ -94,6 +127,7 @@ data class LockScreenConfig(
     val segmentationMode: SegmentationMode = SegmentationMode.AUTO,
     val maskThreshold: Float = 0.48f,
     val edgeFeatherPx: Float = 3.0f,
+    val edgeDecontamination: Boolean = true,
     val subjectScale: Float = 1.0f,
     val subjectOffsetX: Float = 0f,
     val subjectOffsetY: Float = 0f,
@@ -108,6 +142,12 @@ data class LockScreenConfig(
     val showDate: Boolean = true,
     val dateFormat: DateFormatOption = DateFormatOption.SHORT_DAY,
     val showCustomStatusBar: Boolean = true,
+    val showStatusCarrier: Boolean = true,
+    val showStatusNetwork: Boolean = true,
+    val showStatusBatteryPercent: Boolean = true,
+    val showStatusBatteryIcon: Boolean = true,
+    val showStatusTime: Boolean = false,
+    val statusBarStyle: StatusBarStyle = StatusBarStyle.MINIMAL,
     val showShortcuts: Boolean = true,
     val showCaptionTag: Boolean = true,
     val captionText: String = "",
@@ -135,6 +175,8 @@ sealed interface DepthProcessingState {
         val coveragePercent: Int,
         val autoClockDark: Boolean,
         val hasManualEdits: Boolean,
+        val processingTimeMs: Long = 0L,
+        val fromCache: Boolean = false,
     ) : DepthProcessingState
     data class Fallback(val reason: String, val autoClockDark: Boolean) : DepthProcessingState
     data class Error(val message: String) : DepthProcessingState

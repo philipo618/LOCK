@@ -312,6 +312,13 @@ private fun DepthTabControls(
             accent = accent,
             onValueChange = { v -> onUpdateConfig { it.copy(edgeFeatherPx = v) } },
         )
+        StudioSwitchRow(
+            title = "Edge De-Halo",
+            subtitle = "Suppress bright sky outlines around hair & edges",
+            checked = config.edgeDecontamination,
+            onCheckedChange = { enabled -> onUpdateConfig { it.copy(edgeDecontamination = enabled) } },
+            testTag = "edge_dehalo_switch",
+        )
         StudioSliderRow(
             label = "Subject Scale",
             valueLabel = "${(config.subjectScale * 100).roundToInt()}%",
@@ -571,11 +578,63 @@ private fun AppearanceTabControls(
         )
         StudioSwitchRow(
             title = "Custom Status Bar",
-            subtitle = "Show carrier, Wi-Fi, signal & real battery %",
+            subtitle = "Hide Samsung bar in immersive mode and render custom indicators",
             checked = config.showCustomStatusBar,
             onCheckedChange = { c -> onUpdateConfig { it.copy(showCustomStatusBar = c) } },
             testTag = "status_bar_switch",
         )
+        if (config.showCustomStatusBar) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text("Status Bar Style", style = MaterialTheme.typography.labelLarge, color = SlateTextMuted)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                com.example.data.model.StatusBarStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = config.statusBarStyle == style,
+                        onClick = { onUpdateConfig { it.copy(statusBarStyle = style) } },
+                        label = { Text(style.label, fontSize = 12.sp) },
+                    )
+                }
+            }
+            StudioSwitchRow(
+                title = "Carrier Name",
+                subtitle = "Show real mobile operator when available",
+                checked = config.showStatusCarrier,
+                onCheckedChange = { c -> onUpdateConfig { it.copy(showStatusCarrier = c) } },
+                testTag = "status_carrier_switch",
+            )
+            StudioSwitchRow(
+                title = "Signal & Wi-Fi Icons",
+                subtitle = "Reflect real cellular/Wi-Fi state",
+                checked = config.showStatusNetwork,
+                onCheckedChange = { c -> onUpdateConfig { it.copy(showStatusNetwork = c) } },
+                testTag = "status_network_switch",
+            )
+            StudioSwitchRow(
+                title = "Battery Percentage",
+                subtitle = "Show numeric battery charge %",
+                checked = config.showStatusBatteryPercent,
+                onCheckedChange = { c -> onUpdateConfig { it.copy(showStatusBatteryPercent = c) } },
+                testTag = "status_battery_pct_switch",
+            )
+            StudioSwitchRow(
+                title = "Battery Icon",
+                subtitle = "Show charge level bar & charging bolt",
+                checked = config.showStatusBatteryIcon,
+                onCheckedChange = { c -> onUpdateConfig { it.copy(showStatusBatteryIcon = c) } },
+                testTag = "status_battery_icon_switch",
+            )
+            StudioSwitchRow(
+                title = "Top-Left Mini Time",
+                subtitle = "Optional compact clock in status area",
+                checked = config.showStatusTime,
+                onCheckedChange = { c -> onUpdateConfig { it.copy(showStatusTime = c) } },
+                testTag = "status_time_switch",
+            )
+        }
         StudioSwitchRow(
             title = "Flashlight & Camera Shortcuts",
             subtitle = "Frosted corner action buttons",
