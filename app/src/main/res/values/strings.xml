@@ -1,0 +1,42 @@
+<resources>
+    <string name="app_name">PD Lock Screen</string>
+    <string name="app_tagline">Depth Effect Lock Screen</string>
+
+    <!-- Navigation -->
+    <string name="nav_preview">Preview</string>
+    <string name="nav_wallpapers">Wallpapers</string>
+    <string name="nav_studio">Customize</string>
+    <string name="nav_security">Unlock</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Lock Screen -->
+    <string name="swipe_up_to_unlock">Swipe up to unlock</string>
+    <string name="release_to_unlock">Release to reveal</string>
+    <string name="accessibility_unlock">Unlock screen</string>
+    <string name="shortcut_flashlight">Flashlight</string>
+    <string name="shortcut_camera">Camera</string>
+    <string name="depth_processing">Extracting subject…</string>
+    <string name="depth_ready">Depth active</string>
+    <string name="depth_fallback">Standard clock (no isolated subject)</string>
+    <string name="depth_disabled">Depth off</string>
+    <string name="carrier_unavailable">No SIM</string>
+
+    <!-- Auth -->
+    <string name="auth_enter_pin">Enter PIN</string>
+    <string name="auth_pin_subtitle">Use your app-level PIN to unlock</string>
+    <string name="auth_enter_password">Enter Password</string>
+    <string name="auth_password_subtitle">Use your app-level password to unlock</string>
+    <string name="auth_draw_pattern">Draw Pattern</string>
+    <string name="auth_pattern_subtitle">Connect at least 4 dots to continue</string>
+    <string name="auth_back">Back</string>
+    <string name="auth_emergency">Emergency</string>
+    <string name="auth_wrong_credential">Incorrect credential. Try again.</string>
+    <string name="auth_locked_out">Too many attempts. Wait %1$ds.</string>
+    <string name="auth_setup_notice">Local app-level gate only. Keep Samsung Keyguard enabled for full device security.</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_name">PD Lock Screen Service</string>
+    <string name="notification_channel_desc">Keeps the custom lock screen presentation ready when the display turns on.</string>
+    <string name="notification_service_title">PD Lock Screen Ready</string>
+    <string name="notification_service_text">Tap to open preview or disable active mode in Settings.</string>
+</resources>

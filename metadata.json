@@ -1,0 +1,6 @@
+{
+  "name": "PD Lock Screen",
+  "description": "Custom Android lock screen featuring on-device Depth Effect layering, customizable clocks, smooth unlock animations, and local PIN, password, or pattern gates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
