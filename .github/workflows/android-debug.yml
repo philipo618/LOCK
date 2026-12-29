@@ -1,0 +1,186 @@
+name: PD Lock Screen Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-debug-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Build, Test, Lint & Package Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Ensure Android SDK platform and build tools
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDK_MANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1 || true)"
+
+          if [ -z "$SDK_MANAGER" ]; then
+            echo "::error::Could not locate Android sdkmanager under $SDK_DIR/cmdline-tools"
+            exit 1
+          fi
+
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Using sdkmanager: $SDK_MANAGER"
+
+          # Accept SDK licenses non-interactively
+          yes | "$SDK_MANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+
+          # Install exact compileSdk 37 platform (supporting dotted or undotted package naming)
+          if "$SDK_MANAGER" --sdk_root="$SDK_DIR" "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"; then
+            echo "Installed platforms;android-37.0 and build-tools;37.0.0"
+          else
+            echo "Retrying with undotted platform ID platforms;android-37..."
+            "$SDK_MANAGER" --sdk_root="$SDK_DIR" "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          fi
+
+      - name: Prepare Gradle wrapper
+        run: |
+          set -euo pipefail
+          if [ ! -f "gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "::error::Gradle wrapper files (gradlew / gradle-wrapper.jar) are missing from the repository."
+            exit 1
+          fi
+          chmod +x gradlew
+
+      - name: Ensure ephemeral standard Android debug keystore
+        run: |
+          set -euo pipefail
+          # app/build.gradle.kts references ${rootDir}/debug.keystore for debug builds,
+          # and debug.keystore is intentionally excluded via .gitignore.
+          # Generate a standard non-secret Android Debug keystore only when absent on the runner.
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated ephemeral Android debug keystore for CI signing."
+          else
+            echo "Using existing debug.keystore present in workspace."
+          fi
+
+      - name: Print build environment information
+        run: |
+          set -euo pipefail
+          PROJECT_NAME="$(grep -E '^\s*rootProject\.name\s*=' settings.gradle.kts | head -n 1 | cut -d'"' -f2 || echo 'unknown')"
+          AGP_VERSION="$(grep -E '^agp\s*=' gradle/libs.versions.toml | head -n 1 | cut -d'"' -f2 || echo 'unknown')"
+          KOTLIN_VERSION="$(grep -E '^kotlin\s*=' gradle/libs.versions.toml | head -n 1 | cut -d'"' -f2 || echo 'unknown')"
+          APP_ID="$(grep -E '^\s*applicationId\s*=' app/build.gradle.kts | head -n 1 | cut -d'"' -f2 || echo 'unknown')"
+          VERSION_NAME="$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | cut -d'"' -f2 || echo 'unknown')"
+          VERSION_CODE="$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | awk -F'=' '{print $2}' | tr -d ' ' || echo 'unknown')"
+
+          echo "=== PD Lock Screen Build Info ==="
+          echo "Project Name:   $PROJECT_NAME"
+          echo "Application ID: $APP_ID"
+          echo "Version Name:   $VERSION_NAME"
+          echo "Version Code:   $VERSION_CODE"
+          echo "AGP Version:    $AGP_VERSION"
+          echo "Kotlin Version: $KOTLIN_VERSION"
+          java -version
+          ./gradlew --no-daemon --version
+
+          {
+            echo "## Build Information"
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Project Name | \`$PROJECT_NAME\` |"
+            echo "| Application ID | \`$APP_ID\` |"
+            echo "| Version | \`$VERSION_NAME ($VERSION_CODE)\` |"
+            echo "| AGP | \`$AGP_VERSION\` |"
+            echo "| Kotlin | \`$KOTLIN_VERSION\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run clean, unit tests, lintDebug, and assembleDebug
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon clean :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
+
+      - name: Stage Debug APK and generate SHA-256 checksum
+        run: |
+          set -euo pipefail
+          EXPECTED_APK="app/build/outputs/apk/debug/app-debug.apk"
+          STAGING_DIR="build-artifacts/PD-LOCK-SCREEN-DEBUG"
+
+          if [ ! -f "$EXPECTED_APK" ]; then
+            echo "::error::Expected Debug APK not found at $EXPECTED_APK"
+            find app/build/outputs/apk -type f 2>/dev/null || true
+            exit 1
+          fi
+
+          rm -rf "$STAGING_DIR"
+          mkdir -p "$STAGING_DIR"
+          cp "$EXPECTED_APK" "$STAGING_DIR/app-debug.apk"
+
+          (
+            cd "$STAGING_DIR"
+            sha256sum app-debug.apk > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          APK_BYTES="$(wc -c < "$STAGING_DIR/app-debug.apk" | tr -d ' ')"
+          APK_HUMAN="$(du -h "$STAGING_DIR/app-debug.apk" | cut -f1)"
+          APK_SHA256="$(awk '{print $1}' "$STAGING_DIR/SHA256SUMS.txt")"
+
+          echo "=== Artifact Summary ==="
+          echo "APK File:       app-debug.apk"
+          echo "APK Size:       $APK_HUMAN ($APK_BYTES bytes)"
+          echo "SHA-256:        $APK_SHA256"
+
+          {
+            echo ""
+            echo "## Debug APK Artifact"
+            echo "- **File:** \`app-debug.apk\`"
+            echo "- **Size:** $APK_HUMAN ($APK_BYTES bytes)"
+            echo "- **SHA-256:** \`$APK_SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: PD-LOCK-SCREEN-DEBUG
+          path: build-artifacts/PD-LOCK-SCREEN-DEBUG/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: PD-LOCK-SCREEN-DEBUG-DIAGNOSTICS
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+          retention-days: 7
+          if-no-files-found: ignore
