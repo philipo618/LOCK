@@ -195,7 +195,9 @@ class MainActivity : ComponentActivity() {
 
                                         AppDestination.CREATE -> CreateScreen(
                                             uiState = uiState,
+                                            onNavigateBack = { activeDestination = AppDestination.HOME },
                                             onUpdateConfig = { record, fn -> viewModel.updateConfig(record, fn) },
+                                            onOverlapChanged = viewModel::updateOverlapMetrics,
                                             onUndo = viewModel::undoConfig,
                                             onRedo = viewModel::redoConfig,
                                             onImportPhotoUri = { uri -> viewModel.startGalleryCropImport(uri) },

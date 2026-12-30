@@ -1,27 +1,29 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.RectF
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
@@ -29,73 +31,161 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.depth.BitmapProcessor
-import com.example.data.model.ClockAlign
-import com.example.data.model.ClockColorMode
-import com.example.data.model.ClockFontFamily
-import com.example.data.model.ClockStylePreset
 import com.example.data.model.DepthConfig
 import com.example.data.model.SceneEffectMode
+import com.example.data.model.TargetDeviceMetrics
 import com.example.data.model.WeatherSnapshot
 import com.example.system.isSystemReducedMotionEnabled
-import com.example.ui.theme.BebasNeueFont
-import com.example.ui.theme.BlushRoseClock
-import com.example.ui.theme.DarkInkClock
-import com.example.ui.theme.IceBlueClock
-import com.example.ui.theme.MintFrostClock
 import com.example.ui.theme.NavyVoid
-import com.example.ui.theme.PlayfairDisplayFont
-import com.example.ui.theme.PureWhite
-import com.example.ui.theme.WarmGoldClock
-import com.example.ui.theme.toComposeFontFamily
-import com.example.wallpaper.WallpaperExporter
+import com.example.wallpaper.DepthCompositionEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
+import kotlinx.coroutines.withContext
 import java.util.Date
-import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+enum class PreviewEditTarget(val label: String) {
+    BACKGROUND("BG"),
+    FOREGROUND("Subject"),
+    CLOCK("Clock"),
+}
+
 /**
- * Core 3-layer Depth Effect & 3D Scene renderer shared identically across Home preview,
- * Create studio, Effects lab, and Full-Screen Live Preview.
+ * Realistic portrait smartphone device frame wrapper used by Home, Create Studio,
+ * and Effects screens so the user always edits inside true smartphone proportions.
  *
- * Layer 1: Background image (color-graded, optional frosted blur, perspective plane)
+ * The bezel, punch-hole camera cutout, and optional safe-area guides are strictly
+ * editor/preview chrome and are NEVER drawn into exported wallpapers.
+ */
+@Composable
+fun PhoneDevicePreviewFrame(
+    targetMetrics: TargetDeviceMetrics,
+    config: DepthConfig,
+    backgroundBitmap: Bitmap?,
+    foregroundBitmap: Bitmap?,
+    autoClockDark: Boolean,
+    weather: WeatherSnapshot?,
+    parallaxNormalized: Offset = Offset.Zero,
+    enableAmbientMotion: Boolean = false,
+    showClockOverlay: Boolean = true,
+    showSafeAreaGuides: Boolean = false,
+    showCameraCutout: Boolean = true,
+    editTarget: PreviewEditTarget? = null,
+    onUpdateConfig: ((Boolean, (DepthConfig) -> DepthConfig) -> Unit)? = null,
+    onOverlapChanged: ((Int, Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val frameCorner = 30.dp
+    val bezelCorner = 34.dp
+    val screenCorner = 27.dp
+
+    Box(
+        modifier = modifier
+            .aspectRatio(targetMetrics.aspectRatio)
+            .shadow(elevation = 16.dp, shape = RoundedCornerShape(frameCorner), clip = false)
+            .clip(RoundedCornerShape(frameCorner))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF283244), Color(0xFF0E131D), Color(0xFF1E2738))
+                )
+            )
+            .border(1.2.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(bezelCorner))
+            .padding(5.dp)
+            .testTag("phone_device_preview_frame"),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(screenCorner))
+                .background(NavyVoid)
+        ) {
+            DepthSceneCanvas(
+                config = config,
+                backgroundBitmap = backgroundBitmap,
+                foregroundBitmap = foregroundBitmap,
+                autoClockDark = autoClockDark,
+                weather = weather,
+                parallaxNormalized = parallaxNormalized,
+                enableAmbientMotion = enableAmbientMotion,
+                showClockOverlay = showClockOverlay,
+                showSafeAreaGuides = showSafeAreaGuides,
+                statusBarTopFraction = targetMetrics.statusBarTopFraction,
+                bottomSafeFraction = targetMetrics.bottomSafeFraction,
+                editTarget = editTarget,
+                onUpdateConfig = onUpdateConfig,
+                onOverlapChanged = onOverlapChanged,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            // Realistic punch-hole front camera cutout (preview chrome only)
+            if (showCameraCutout) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 7.dp)
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF05070B))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                )
+            }
+
+            // Realistic bottom gesture navigation pill (preview chrome only)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 7.dp)
+                    .fillMaxWidth(0.32f)
+                    .height(3.5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.55f))
+            )
+        }
+    }
+}
+
+/**
+ * Core 3-layer Depth Effect & 3D Scene renderer backed by [DepthCompositionEngine].
+ *
+ * Layer 1: Background image (color-graded, optional frosted blur, independent pan/zoom/rotate)
  * Layer 2: Large customizable clock, date, and optional real weather widget
- * Layer 3: Extracted foreground subject cutout rendered directly ABOVE the clock
+ * Layer 3: Extracted foreground subject cutout rendered strictly ABOVE the clock
+ *
+ * All coordinates and font sizes scale directly from [frameW] and [frameH] so preview
+ * and exported wallpaper compositions remain pixel-for-pixel consistent.
  */
 @Composable
 fun DepthSceneCanvas(
@@ -107,7 +197,12 @@ fun DepthSceneCanvas(
     parallaxNormalized: Offset = Offset.Zero,
     enableAmbientMotion: Boolean = false,
     showClockOverlay: Boolean = true,
-    clockScaleFactor: Float = 1f,
+    showSafeAreaGuides: Boolean = false,
+    statusBarTopFraction: Float = 0.048f,
+    bottomSafeFraction: Float = 0.052f,
+    editTarget: PreviewEditTarget? = null,
+    onUpdateConfig: ((Boolean, (DepthConfig) -> DepthConfig) -> Unit)? = null,
+    onOverlapChanged: ((Int, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -123,6 +218,7 @@ fun DepthSceneCanvas(
             delay(step.coerceIn(500L, 60_000L))
         }
     }
+    val nowDate = remember(nowMillis) { Date(nowMillis) }
 
     // Subtle organic ambient drift for Scene preview when sensors are idle
     val ambientPhase = if (enableAmbientMotion && !reducedMotion && config.sceneEffectMode != SceneEffectMode.STATIC) {
@@ -147,356 +243,327 @@ fun DepthSceneCanvas(
             val intensity = config.sceneIntensity.coerceIn(0f, 1f)
             val baseX = parallaxNormalized.x
             val baseY = parallaxNormalized.y
-            val ambientX = if (enableAmbientMotion && kotlin.math.abs(baseX) < 0.08f) sin(ambientPhase) * 0.38f else 0f
-            val ambientY = if (enableAmbientMotion && kotlin.math.abs(baseY) < 0.08f) sin(ambientPhase * 0.7f + 1.1f) * 0.24f else 0f
-            Offset((baseX + ambientX).coerceIn(-1.2f, 1.2f) * intensity, (baseY + ambientY).coerceIn(-1.2f, 1.2f) * intensity)
+            val ambientX = if (enableAmbientMotion && abs(baseX) < 0.08f) sin(ambientPhase) * 0.38f else 0f
+            val ambientY = if (enableAmbientMotion && abs(baseY) < 0.08f) sin(ambientPhase * 0.7f + 1.1f) * 0.24f else 0f
+            Offset(
+                (baseX + ambientX).coerceIn(-1.2f, 1.2f) * intensity,
+                (baseY + ambientY).coerceIn(-1.2f, 1.2f) * intensity,
+            )
         }
     }
 
-    val blurredBg = remember(backgroundBitmap, (config.backgroundBlurRadius / 1.5f).roundToInt()) {
+    val blurBucket = (config.backgroundBlurRadius / 1.5f).roundToInt()
+    val blurredBg = remember(backgroundBitmap, blurBucket) {
         if (backgroundBitmap != null && config.backgroundBlurRadius >= 1f) {
             BitmapProcessor.createFrostedBlurBitmap(backgroundBitmap, config.backgroundBlurRadius)
         } else {
             null
         }
     }
-    val bgImageBitmap = remember(backgroundBitmap, blurredBg) {
-        (blurredBg ?: backgroundBitmap)?.asImageBitmap()
-    }
-    val fgImageBitmap = remember(foregroundBitmap) { foregroundBitmap?.asImageBitmap() }
+    val bgToDraw = blurredBg ?: backgroundBitmap
 
-    val colorFilter = remember(config.bgBrightness, config.bgContrast, config.bgSaturation, config.bgTemperature) {
-        val cm = WallpaperExporter.buildAdjustmentColorMatrix(
-            brightness = config.bgBrightness,
-            contrast = config.bgContrast,
-            saturation = config.bgSaturation,
-            temperature = config.bgTemperature,
-        )
-        ColorFilter.colorMatrix(ColorMatrix(cm.array))
-    }
+    val latestConfig by rememberUpdatedState(config)
+    val latestOnUpdate by rememberUpdatedState(onUpdateConfig)
+    val latestEditTarget by rememberUpdatedState(editTarget)
+    val latestOverlapCallback by rememberUpdatedState(onOverlapChanged)
 
-    val accentColor = Color(config.themePalette.accentHex)
-    val clockColor = remember(config.clockColorMode, autoClockDark, accentColor) {
-        when (config.clockColorMode) {
-            ClockColorMode.AUTO_CONTRAST -> if (autoClockDark) DarkInkClock else PureWhite
-            ClockColorMode.WHITE -> PureWhite
-            ClockColorMode.BLUSH_ROSE -> BlushRoseClock
-            ClockColorMode.ICE_BLUE -> IceBlueClock
-            ClockColorMode.SOFT_GOLD -> WarmGoldClock
-            ClockColorMode.MINT_FROST -> MintFrostClock
-            ClockColorMode.ACCENT -> accentColor
-            ClockColorMode.OBSIDIAN -> DarkInkClock
+    var lastClockBounds by remember { mutableStateOf(RectF()) }
+    var lastFrameSize by remember { mutableStateOf(Pair(0f, 0f)) }
+
+    // Off-main-thread overlap computation matching the exact inverse foreground Matrix
+    LaunchedEffect(
+        config.depthEffectEnabled,
+        config.subjectScale,
+        config.subjectOffsetX,
+        config.subjectOffsetY,
+        config.subjectRotationDeg,
+        config.clockOffsetX,
+        config.clockOffsetY,
+        config.clockSizeSp,
+        config.clockWidthScale,
+        config.clockHeightScale,
+        config.clockStyle,
+        config.clockAlign,
+        config.showDate,
+        config.showWeatherWidget,
+        showClockOverlay,
+        foregroundBitmap,
+        lastFrameSize,
+        lastClockBounds,
+    ) {
+        val cb = latestOverlapCallback ?: return@LaunchedEffect
+        val (fw, fh) = lastFrameSize
+        val hasMask = config.depthEffectEnabled && foregroundBitmap != null
+        if (!hasMask || !showClockOverlay || fw <= 1f || fh <= 1f) {
+            cb(0, hasMask)
+            return@LaunchedEffect
         }
-    }
-    val isDarkInk = clockColor == DarkInkClock
-    val textShadow = remember(isDarkInk) {
-        Shadow(
-            color = if (isDarkInk) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.36f),
-            offset = Offset(0f, 4f),
-            blurRadius = 18f,
-        )
-    }
-
-    val timePattern = when {
-        config.use24HourFormat && config.showSeconds -> "HH:mm:ss"
-        config.use24HourFormat -> "HH:mm"
-        config.showSeconds -> "h:mm:ss"
-        else -> "h:mm"
-    }
-    val hourPattern = if (config.use24HourFormat) "HH" else "hh"
-    val timeText = remember(nowMillis, timePattern) {
-        SimpleDateFormat(timePattern, Locale.getDefault()).format(Date(nowMillis))
-    }
-    val hourText = remember(nowMillis, hourPattern) {
-        SimpleDateFormat(hourPattern, Locale.getDefault()).format(Date(nowMillis))
-    }
-    val minText = remember(nowMillis) {
-        SimpleDateFormat("mm", Locale.getDefault()).format(Date(nowMillis))
-    }
-    val dateText = remember(nowMillis, config.dateFormat) {
-        SimpleDateFormat(config.dateFormat.pattern, Locale.getDefault()).format(Date(nowMillis))
+        val boundsCopy = RectF(lastClockBounds)
+        val overlap = withContext(Dispatchers.Default) {
+            val fgMatrix = DepthCompositionEngine.buildLayerMatrix(
+                bitmapW = foregroundBitmap!!.width,
+                bitmapH = foregroundBitmap.height,
+                frameW = fw,
+                frameH = fh,
+                scale = config.subjectScale,
+                offsetXFrac = config.subjectOffsetX,
+                offsetYFrac = config.subjectOffsetY,
+                rotationDeg = config.subjectRotationDeg,
+            )
+            DepthCompositionEngine.computeClockOverlapPercent(boundsCopy, fgMatrix, foregroundBitmap)
+        }
+        cb(overlap, true)
     }
 
-    val fontFamily = config.clockFont.toComposeFontFamily()
-    val fontWeight = FontWeight(config.clockWeightValue.coerceIn(200, 900))
-    val scaledClockSp = (config.clockSizeSp * clockScaleFactor).sp
     val density = LocalDensity.current.density
-
     val is3D = config.sceneEffectMode == SceneEffectMode.DYNAMIC_3D && !reducedMotion
     val parallaxScaleDp = when (config.sceneEffectMode) {
         SceneEffectMode.STATIC -> 0f
         SceneEffectMode.SUBTLE_PARALLAX -> 10f
         SceneEffectMode.DYNAMIC_3D -> 18f
     }
+    // Keep subtle parallax buffer strictly to live preview motion; zeroed when static
+    val parallaxBufferScale = if (enableAmbientMotion && config.sceneEffectMode != SceneEffectMode.STATIC && !reducedMotion) 1.05f else 1.0f
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(NavyVoid)
             .clipToBounds()
+            .then(
+                if (editTarget != null && onUpdateConfig != null) {
+                    Modifier
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    val updater = latestOnUpdate ?: return@detectTapGestures
+                                    when (latestEditTarget) {
+                                        PreviewEditTarget.BACKGROUND -> updater(true) {
+                                            it.copy(bgScale = 1f, bgOffsetX = 0f, bgOffsetY = 0f, bgRotationDeg = 0f)
+                                        }
+                                        PreviewEditTarget.FOREGROUND -> updater(true) {
+                                            it.copy(subjectScale = 1f, subjectOffsetX = 0f, subjectOffsetY = 0f, subjectRotationDeg = 0f)
+                                        }
+                                        PreviewEditTarget.CLOCK -> updater(true) {
+                                            it.copy(clockOffsetX = 0f, clockOffsetY = 0f, clockSizeSp = 112f, clockWidthScale = 1f, clockHeightScale = 1f)
+                                        }
+                                        null -> Unit
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, rotation ->
+                                val updater = latestOnUpdate ?: return@detectTransformGestures
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val dx = pan.x / w
+                                val dy = pan.y / h
+                                when (latestEditTarget) {
+                                    PreviewEditTarget.BACKGROUND -> updater(false) { cur ->
+                                        cur.copy(
+                                            bgScale = (cur.bgScale * zoom).coerceIn(0.8f, 3.0f),
+                                            bgOffsetX = (cur.bgOffsetX + dx).coerceIn(-0.6f, 0.6f),
+                                            bgOffsetY = (cur.bgOffsetY + dy).coerceIn(-0.6f, 0.6f),
+                                            bgRotationDeg = (cur.bgRotationDeg + rotation).coerceIn(-180f, 180f),
+                                        )
+                                    }
+                                    PreviewEditTarget.FOREGROUND -> updater(false) { cur ->
+                                        cur.copy(
+                                            subjectScale = (cur.subjectScale * zoom).coerceIn(0.5f, 2.5f),
+                                            subjectOffsetX = (cur.subjectOffsetX + dx).coerceIn(-0.6f, 0.6f),
+                                            subjectOffsetY = (cur.subjectOffsetY + dy).coerceIn(-0.6f, 0.6f),
+                                            subjectRotationDeg = (cur.subjectRotationDeg + rotation).coerceIn(-180f, 180f),
+                                        )
+                                    }
+                                    PreviewEditTarget.CLOCK -> updater(false) { cur ->
+                                        cur.copy(
+                                            clockSizeSp = (cur.clockSizeSp * zoom).coerceIn(56f, 180f),
+                                            clockOffsetX = (cur.clockOffsetX + dx).coerceIn(-0.40f, 0.40f),
+                                            clockOffsetY = (cur.clockOffsetY + dy).coerceIn(-0.12f, 0.65f),
+                                        )
+                                    }
+                                    null -> Unit
+                                }
+                            }
+                        }
+                } else {
+                    Modifier
+                }
+            )
     ) {
-        val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        LaunchedEffect(wPx, hPx) {
+            if (lastFrameSize.first != wPx || lastFrameSize.second != hPx) {
+                lastFrameSize = Pair(wPx, hPx)
+            }
+        }
 
-        val baseZoom = if (config.sceneEffectMode == SceneEffectMode.STATIC) 1.0f else 1.06f
-        val bgOffX = effectiveParallax.x * parallaxScaleDp * 0.9f
-        val bgOffY = effectiveParallax.y * parallaxScaleDp * 0.9f
-        val clockOffX = effectiveParallax.x * parallaxScaleDp * 0.4f
-        val clockOffY = effectiveParallax.y * parallaxScaleDp * 0.4f
-        val fgOffX = effectiveParallax.x * parallaxScaleDp * 1.9f
-        val fgOffY = effectiveParallax.y * parallaxScaleDp * 1.9f
+        val bgOffX = effectiveParallax.x * parallaxScaleDp * density * 0.9f
+        val bgOffY = effectiveParallax.y * parallaxScaleDp * density * 0.9f
+        val clockOffX = effectiveParallax.x * parallaxScaleDp * density * 0.4f
+        val clockOffY = effectiveParallax.y * parallaxScaleDp * density * 0.4f
+        val fgOffX = effectiveParallax.x * parallaxScaleDp * density * 1.9f
+        val fgOffY = effectiveParallax.y * parallaxScaleDp * density * 1.9f
         val rotY = if (is3D) effectiveParallax.x * 5.5f else 0f
         val rotX = if (is3D) -effectiveParallax.y * 4.5f else 0f
 
-        // ── LAYER 1: BACKGROUND WALLPAPER ─────────────────────────────────────
-        if (bgImageBitmap != null) {
-            Image(
-                bitmap = bgImageBitmap,
-                contentDescription = "Wallpaper background layer",
-                contentScale = ContentScale.Crop,
-                colorFilter = colorFilter,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = baseZoom
-                        scaleY = baseZoom
-                        translationX = bgOffX.dp.toPx()
-                        translationY = bgOffY.dp.toPx()
-                        rotationX = rotX * 0.45f
-                        rotationY = rotY * 0.45f
-                        cameraDistance = 14f * density
-                    }
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xFF0A1931), Color(0xFF050B16)))
-                    )
-            )
-        }
-
-        if (config.backgroundDimAlpha > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = config.backgroundDimAlpha.coerceIn(0f, 0.65f)))
-            )
-        }
-
-        // Top subtle atmospheric vignette for readability
-        Box(
+        // ── LAYER 1: BACKGROUND (Exact DepthCompositionEngine matrix + grading) ──
+        Canvas(
             modifier = Modifier
-                .fillMaxWidth()
-                .height((hPx * 0.28f / density).dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = if (isDarkInk) 0.14f else 0.30f), Color.Transparent)
-                    )
+                .fillMaxSize()
+                .graphicsLayer {
+                    rotationX = rotX * 0.45f
+                    rotationY = rotY * 0.45f
+                    cameraDistance = 14f * density
+                }
+        ) {
+            drawIntoCanvas { canvas ->
+                DepthCompositionEngine.drawBackgroundLayer(
+                    canvas = canvas.nativeCanvas,
+                    frameW = size.width,
+                    frameH = size.height,
+                    config = latestConfig,
+                    backgroundBitmap = bgToDraw,
+                    autoClockDark = autoClockDark,
+                    parallaxBufferScale = parallaxBufferScale,
+                    extraTranslateX = bgOffX,
+                    extraTranslateY = bgOffY,
                 )
-        )
+            }
+        }
 
-        // ── LAYER 2: CLOCK, DATE & OPTIONAL WEATHER (BEHIND SUBJECT) ─────────
+        // ── LAYER 2: CLOCK, DATE & OPTIONAL WEATHER (Exact 390-unit scaling) ─────
         if (showClockOverlay) {
-            val horizAlign = when (config.clockAlign) {
-                ClockAlign.START -> Alignment.Start
-                ClockAlign.CENTER -> Alignment.CenterHorizontally
-                ClockAlign.END -> Alignment.End
-            }
-            val textAlign = when (config.clockAlign) {
-                ClockAlign.START -> TextAlign.Start
-                ClockAlign.CENTER -> TextAlign.Center
-                ClockAlign.END -> TextAlign.End
-            }
-
-            Column(
-                horizontalAlignment = horizAlign,
+            Canvas(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = (22f * clockScaleFactor).dp)
-                    .offset {
-                        IntOffset(
-                            x = (wPx * config.clockOffsetX + clockOffX * density).roundToInt(),
-                            y = (hPx * (0.125f + config.clockOffsetY) + clockOffY * density).roundToInt(),
-                        )
-                    }
+                    .fillMaxSize()
                     .graphicsLayer {
-                        alpha = config.clockOpacity.coerceIn(0.30f, 1f)
                         rotationX = rotX * 0.25f
                         rotationY = rotY * 0.25f
                         cameraDistance = 14f * density
                     }
             ) {
-                if (config.showDate) {
-                    Text(
-                        text = dateText,
-                        color = clockColor.copy(alpha = 0.92f),
-                        fontFamily = fontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = (19f * clockScaleFactor).sp,
-                        letterSpacing = 0.2.sp,
-                        textAlign = textAlign,
-                        style = TextStyle(shadow = textShadow),
-                        maxLines = 1,
+                drawIntoCanvas { canvas ->
+                    val bounds = DepthCompositionEngine.drawClockLayer(
+                        canvas = canvas.nativeCanvas,
+                        context = context,
+                        frameW = size.width,
+                        frameH = size.height,
+                        config = latestConfig,
+                        autoClockDark = autoClockDark,
+                        weather = weather,
+                        nowDate = nowDate,
+                        extraTranslateX = clockOffX,
+                        extraTranslateY = clockOffY,
                     )
-                }
-
-                if (config.showWeatherWidget && weather != null && !weather.isError && !weather.temperatureC.isNaN()) {
-                    Spacer(modifier = Modifier.height((3f * clockScaleFactor).dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy((4f * clockScaleFactor).dp),
+                    if (
+                        abs(bounds.left - lastClockBounds.left) > 1f ||
+                        abs(bounds.top - lastClockBounds.top) > 1f ||
+                        abs(bounds.right - lastClockBounds.right) > 1f ||
+                        abs(bounds.bottom - lastClockBounds.bottom) > 1f
                     ) {
-                        Icon(
-                            imageVector = weatherIconForWmo(weather.weatherCode),
-                            contentDescription = weather.conditionLabel,
-                            tint = clockColor.copy(alpha = 0.90f),
-                            modifier = Modifier.size((15f * clockScaleFactor).dp),
-                        )
-                        Text(
-                            text = "${weather.temperatureC.roundToInt()}°C · ${weather.conditionLabel}",
-                            color = clockColor.copy(alpha = 0.88f),
-                            fontFamily = fontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = (14f * clockScaleFactor).sp,
-                            style = TextStyle(shadow = textShadow),
-                            maxLines = 1,
-                        )
-                    }
-                }
-
-                val clockMod = Modifier.graphicsLayer {
-                    scaleX = config.clockWidthScale.coerceIn(0.75f, 1.25f)
-                }
-
-                when (config.clockStyle) {
-                    ClockStylePreset.STACKED_BOLD -> {
-                        val lh = scaledClockSp * config.clockLineHeightFactor.coerceIn(0.72f, 1.2f)
-                        Column(horizontalAlignment = horizAlign, modifier = clockMod) {
-                            Text(
-                                text = hourText,
-                                color = clockColor,
-                                fontFamily = fontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = scaledClockSp * 0.96f,
-                                lineHeight = lh,
-                                letterSpacing = (config.clockLetterSpacingSp * clockScaleFactor).sp,
-                                style = TextStyle(shadow = textShadow),
-                            )
-                            Text(
-                                text = minText,
-                                color = clockColor.copy(alpha = 0.92f),
-                                fontFamily = fontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = scaledClockSp * 0.96f,
-                                lineHeight = lh,
-                                letterSpacing = (config.clockLetterSpacingSp * clockScaleFactor).sp,
-                                style = TextStyle(shadow = textShadow),
-                            )
-                        }
-                    }
-
-                    ClockStylePreset.EDITORIAL_SERIF -> {
-                        Text(
-                            text = timeText,
-                            color = clockColor,
-                            fontFamily = PlayfairDisplayFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = scaledClockSp * 0.92f,
-                            letterSpacing = (config.clockLetterSpacingSp * clockScaleFactor).sp,
-                            maxLines = 1,
-                            textAlign = textAlign,
-                            style = TextStyle(shadow = textShadow),
-                            modifier = clockMod,
-                        )
-                    }
-
-                    ClockStylePreset.MINIMAL_GLASS -> {
-                        Text(
-                            text = timeText,
-                            color = clockColor.copy(alpha = 0.86f),
-                            fontFamily = fontFamily,
-                            fontWeight = FontWeight.Light,
-                            fontSize = scaledClockSp * 0.90f,
-                            letterSpacing = (config.clockLetterSpacingSp * clockScaleFactor + 1.5f).sp,
-                            maxLines = 1,
-                            textAlign = textAlign,
-                            style = TextStyle(shadow = textShadow),
-                            modifier = clockMod,
-                        )
-                    }
-
-                    ClockStylePreset.SPORT_TALL -> {
-                        Text(
-                            text = timeText,
-                            color = clockColor,
-                            fontFamily = BebasNeueFont,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = scaledClockSp * 1.15f,
-                            letterSpacing = (config.clockLetterSpacingSp * clockScaleFactor + 2.5f).sp,
-                            maxLines = 1,
-                            textAlign = textAlign,
-                            style = TextStyle(shadow = textShadow),
-                            modifier = clockMod,
-                        )
-                    }
-
-                    ClockStylePreset.CLASSIC_DEPTH -> {
-                        Text(
-                            text = timeText,
-                            color = clockColor,
-                            fontFamily = fontFamily,
-                            fontWeight = fontWeight,
-                            fontSize = scaledClockSp,
-                            letterSpacing = (config.clockLetterSpacingSp * clockScaleFactor).sp,
-                            maxLines = 1,
-                            textAlign = textAlign,
-                            style = TextStyle(shadow = textShadow),
-                            modifier = clockMod,
-                        )
+                        lastClockBounds = RectF(bounds)
                     }
                 }
             }
         }
 
-        // ── LAYER 3: FOREGROUND SUBJECT CUTOUT (IN FRONT OF CLOCK) ───────────
-        if (config.depthEffectEnabled && fgImageBitmap != null) {
-            Image(
-                bitmap = fgImageBitmap,
-                contentDescription = "Foreground depth subject layer",
-                contentScale = ContentScale.Crop,
+        // ── LAYER 3: FOREGROUND CUTOUT (Strictly ABOVE Clock Layer) ──────────────
+        if (config.depthEffectEnabled && foregroundBitmap != null) {
+            Canvas(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = baseZoom * config.subjectScale
-                        scaleY = baseZoom * config.subjectScale
-                        translationX = fgOffX.dp.toPx() + (wPx * config.subjectOffsetX)
-                        translationY = fgOffY.dp.toPx() + (hPx * config.subjectOffsetY)
                         rotationX = rotX
                         rotationY = rotY
                         cameraDistance = 14f * density
                     }
-            )
+            ) {
+                drawIntoCanvas { canvas ->
+                    DepthCompositionEngine.drawForegroundLayer(
+                        canvas = canvas.nativeCanvas,
+                        frameW = size.width,
+                        frameH = size.height,
+                        config = latestConfig,
+                        foregroundBitmap = foregroundBitmap,
+                        parallaxBufferScale = parallaxBufferScale,
+                        extraTranslateX = fgOffX,
+                        extraTranslateY = fgOffY,
+                    )
+                }
+            }
         }
 
-        // Optional personal caption tag
-        if (config.showCaptionTag && config.captionText.isNotBlank() && clockScaleFactor >= 0.55f) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.36f),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 18.dp, bottom = 22.dp)
-            ) {
-                Text(
-                    text = config.captionText,
-                    color = PureWhite.copy(alpha = 0.94f),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    maxLines = 1,
+        // Optional personal caption tag drawn identically to export
+        if (config.showCaptionTag && config.captionText.isNotBlank()) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawIntoCanvas { canvas ->
+                    DepthCompositionEngine.drawCaptionChip(
+                        canvas = canvas.nativeCanvas,
+                        config = latestConfig,
+                        outW = size.width,
+                        outH = size.height,
+                    )
+                }
+            }
+        }
+
+        // ── EDITOR-ONLY SAFE AREA GUIDES (Never rendered into exported images) ──
+        if (showSafeAreaGuides) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                val guideStroke = Stroke(width = 1.2f, pathEffect = dash)
+                val guideColor = Color(0x997CC4FF)
+
+                // Top status-bar safe area band
+                val topSafeH = size.height * statusBarTopFraction
+                drawRect(
+                    color = Color(0x22000000),
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, topSafeH),
                 )
+                drawLine(
+                    color = guideColor,
+                    start = Offset(0f, topSafeH),
+                    end = Offset(size.width, topSafeH),
+                    strokeWidth = 1.2f,
+                    pathEffect = dash,
+                )
+
+                // Bottom gesture-bar safe area band
+                val botSafeH = size.height * bottomSafeFraction
+                drawRect(
+                    color = Color(0x22000000),
+                    topLeft = Offset(0f, size.height - botSafeH),
+                    size = Size(size.width, botSafeH),
+                )
+                drawLine(
+                    color = guideColor,
+                    start = Offset(0f, size.height - botSafeH),
+                    end = Offset(size.width, size.height - botSafeH),
+                    strokeWidth = 1.2f,
+                    pathEffect = dash,
+                )
+
+                // Subtle clock placement zone box
+                if (showClockOverlay && lastClockBounds.width() > 4f && lastClockBounds.height() > 4f) {
+                    val pad = 4f
+                    drawRoundRect(
+                        color = if (editTarget == PreviewEditTarget.CLOCK) Color(0xCC5EA3FF) else Color(0x55FFFFFF),
+                        topLeft = Offset(
+                            (lastClockBounds.left - pad).coerceAtLeast(2f),
+                            (lastClockBounds.top - pad).coerceAtLeast(2f),
+                        ),
+                        size = Size(
+                            (lastClockBounds.width() + pad * 2f).coerceAtMost(size.width - 4f),
+                            (lastClockBounds.height() + pad * 2f).coerceAtMost(size.height - 4f),
+                        ),
+                        cornerRadius = CornerRadius(10f, 10f),
+                        style = guideStroke,
+                    )
+                }
             }
         }
     }

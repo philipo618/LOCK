@@ -12,11 +12,13 @@ import com.example.data.model.DepthConfig
 import com.example.data.model.DepthProcessingState
 import com.example.data.model.DepthProject
 import com.example.data.model.SegmentationMode
+import com.example.data.model.TargetDeviceMetrics
 import com.example.data.model.WallpaperApplyResult
 import com.example.data.model.WallpaperCapabilities
 import com.example.data.model.WallpaperItem
 import com.example.data.model.WallpaperTarget
 import com.example.data.model.WeatherSnapshot
+import com.example.wallpaper.DepthCompositionEngine
 import com.example.wallpaper.WallpaperExporter
 import com.example.wallpaper.WallpaperHelper
 import kotlinx.coroutines.Job
@@ -56,6 +58,9 @@ data class MainUiState(
     val isExporting: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val targetMetrics: TargetDeviceMetrics = TargetDeviceMetrics(1080, 2340, 9f / 19.5f, "9:19.5"),
+    val clockOverlapPercent: Int = 0,
+    val hasValidForegroundMask: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -73,6 +78,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isExporting = MutableStateFlow(false)
     private val _weatherLoading = MutableStateFlow(false)
     private val _cityResults = MutableStateFlow<List<CitySuggestion>>(emptyList())
+    private val _overlapState = MutableStateFlow(Pair(0, false))
     private val _pendingCrop = MutableStateFlow<PendingCropRequest?>(null)
     val pendingCrop: StateFlow<PendingCropRequest?> = _pendingCrop.asStateFlow()
 
@@ -113,12 +119,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combine(_baseBitmap, _foregroundBitmap, _depthState, _cacheSizeBytes, _showLivePreview) { bg, fg, ds, cache, prev ->
             MediaBundle(bg, fg, ds, cache, prev)
         },
-        combine(_isExporting, _weatherLoading, _cityResults, _historyFlags) { exp, wl, cities, hist ->
-            ActionBundle(exp, wl, cities, hist.first, hist.second)
+        combine(_isExporting, _weatherLoading, _cityResults, _historyFlags, _overlapState) { exp, wl, cities, hist, overlap ->
+            ActionBundle(exp, wl, cities, hist.first, hist.second, overlap.first, overlap.second)
         },
     ) { cfgB, mediaB, actB ->
         val activeWp = cfgB.wallpapers.find { it.id == cfgB.config.selectedWallpaperId }
             ?: cfgB.wallpapers.firstOrNull()
+        val metrics = DepthCompositionEngine.resolveTargetMetrics(
+            context = getApplication(),
+            preset = cfgB.config.targetAspectRatio,
+            maxExportHeightPx = cfgB.config.exportQuality.maxHeightPx,
+        )
         MainUiState(
             config = cfgB.config,
             wallpapers = cfgB.wallpapers,
@@ -136,6 +147,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isExporting = actB.exporting,
             canUndo = actB.canUndo,
             canRedo = actB.canRedo,
+            targetMetrics = metrics,
+            clockOverlapPercent = actB.overlapPercent,
+            hasValidForegroundMask = actB.hasValidMask,
         )
     }.stateIn(
         viewModelScope,
@@ -144,6 +158,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             wallpapers = wallpaperRepository.curatedWallpapers,
             activeWallpaper = wallpaperRepository.curatedWallpapers.firstOrNull(),
             wallpaperCapabilities = WallpaperHelper.inspectCapabilities(application),
+            targetMetrics = DepthCompositionEngine.resolveTargetMetrics(
+                context = application,
+                preset = DepthConfig().targetAspectRatio,
+                maxExportHeightPx = DepthConfig().exportQuality.maxHeightPx,
+            ),
         ),
     )
 
@@ -210,15 +229,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cfg.copy(
                 selectedWallpaperId = item.id,
                 segmentationMode = recommended,
+                bgScale = 1.0f,
+                bgOffsetX = 0f,
+                bgOffsetY = 0f,
+                bgRotationDeg = 0f,
                 clockOffsetY = item.defaultClockYOffset,
                 clockOffsetX = 0f,
                 subjectScale = item.defaultSubjectScale,
                 subjectOffsetX = 0f,
                 subjectOffsetY = 0f,
+                subjectRotationDeg = 0f,
                 clockSizeSp = item.defaultClockSizeSp,
             )
         }
         emitMessage("Selected ${item.title}")
+    }
+
+    fun updateOverlapMetrics(overlapPercent: Int, hasValidMask: Boolean) {
+        val next = Pair(overlapPercent.coerceIn(0, 100), hasValidMask)
+        if (_overlapState.value != next) {
+            _overlapState.value = next
+        }
     }
 
     fun createCameraCaptureUri(): Uri {
@@ -289,9 +320,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         selectedWallpaperId = saved.id,
                         segmentationMode = SegmentationMode.AUTO,
                         depthEffectEnabled = true,
+                        bgScale = 1.0f,
+                        bgOffsetX = 0f,
+                        bgOffsetY = 0f,
+                        bgRotationDeg = 0f,
                         subjectOffsetX = 0f,
                         subjectOffsetY = 0f,
                         subjectScale = 1.0f,
+                        subjectRotationDeg = 0f,
                     )
                 }
                 emitMessage("Photo imported — extracting subject depth")
@@ -322,6 +358,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val id = "proj_${UUID.randomUUID().toString().take(8)}"
+            val thumbMetrics = DepthCompositionEngine.resolveTargetMetrics(
+                context = getApplication(),
+                preset = state.config.targetAspectRatio,
+                maxExportHeightPx = 1080,
+            )
+            val thumbH = 1080
+            val thumbW = (thumbH * thumbMetrics.aspectRatio).toInt().coerceIn(540, 900)
             val rendered = WallpaperExporter.renderCompositeWallpaper(
                 context = getApplication(),
                 config = state.config,
@@ -329,8 +372,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 foregroundBitmap = state.foregroundBitmap,
                 autoClockDark = currentAutoDark(),
                 weather = state.weather,
-                targetWidthPx = 540,
-                targetHeightPx = 1080,
+                targetWidthPx = thumbW,
+                targetHeightPx = thumbH,
                 includeClockOverlay = true,
             )
             val thumbPath = wallpaperRepository.saveProjectThumbnail(id, rendered)
@@ -382,7 +425,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isExporting.value = true
             try {
-                val dims = computeExportDimensions(context, state.config.exportQuality.maxHeightPx)
+                val dims = computeExportDimensions(context, state.config)
                 val full = WallpaperExporter.renderCompositeWallpaper(
                     context = context,
                     config = state.config,
@@ -424,7 +467,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isExporting.value = true
             try {
-                val dims = computeExportDimensions(context, state.config.exportQuality.maxHeightPx)
+                val dims = computeExportDimensions(context, state.config)
                 val full = WallpaperExporter.renderCompositeWallpaper(
                     context = context,
                     config = state.config,
@@ -461,7 +504,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isExporting.value = true
             try {
-                val dims = computeExportDimensions(context, state.config.exportQuality.maxHeightPx)
+                val dims = computeExportDimensions(context, state.config)
                 val full = WallpaperExporter.renderCompositeWallpaper(
                     context = context,
                     config = state.config,
@@ -626,13 +669,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun computeExportDimensions(context: Context, maxHeightPx: Int): Pair<Int, Int> {
-        val dm = context.resources.displayMetrics
-        val aspect = (dm.widthPixels.toFloat() / dm.heightPixels.toFloat().coerceAtLeast(1f))
-            .coerceIn(0.42f, 0.65f)
-        val outH = maxHeightPx.coerceIn(1280, 3200)
-        val outW = (outH * aspect).toInt().coerceIn(720, 1800)
-        return Pair(outW, outH)
+    private fun computeExportDimensions(context: Context, config: DepthConfig): Pair<Int, Int> {
+        val metrics = DepthCompositionEngine.resolveTargetMetrics(
+            context = context,
+            preset = config.targetAspectRatio,
+            maxExportHeightPx = config.exportQuality.maxHeightPx,
+        )
+        return Pair(metrics.widthPx, metrics.heightPx)
     }
 
     private fun processActiveWallpaper(item: WallpaperItem, cfg: DepthConfig, force: Boolean) {
@@ -695,5 +738,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cityResults: List<CitySuggestion>,
         val canUndo: Boolean,
         val canRedo: Boolean,
+        val overlapPercent: Int,
+        val hasValidMask: Boolean,
     )
 }

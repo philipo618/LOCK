@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppThemePalette
 import com.example.data.model.AppearanceMode
+import com.example.data.model.AspectRatioPreset
 import com.example.data.model.ClockAlign
 import com.example.data.model.ClockColorMode
 import com.example.data.model.ClockFontFamily
@@ -50,9 +51,16 @@ class DepthPreferencesRepository(private val context: Context) {
         val MASK_THRESHOLD = floatPreferencesKey("mask_threshold")
         val EDGE_FEATHER = floatPreferencesKey("edge_feather")
         val EDGE_DECONTAMINATION = booleanPreferencesKey("edge_decontamination")
+        val BG_SCALE = floatPreferencesKey("bg_scale")
+        val BG_OFFSET_X = floatPreferencesKey("bg_offset_x")
+        val BG_OFFSET_Y = floatPreferencesKey("bg_offset_y")
+        val BG_ROTATION_DEG = floatPreferencesKey("bg_rotation_deg")
         val SUBJECT_SCALE = floatPreferencesKey("subject_scale")
         val SUBJECT_OFFSET_X = floatPreferencesKey("subject_offset_x")
         val SUBJECT_OFFSET_Y = floatPreferencesKey("subject_offset_y")
+        val SUBJECT_ROTATION_DEG = floatPreferencesKey("subject_rotation_deg")
+        val TARGET_ASPECT = stringPreferencesKey("target_aspect_ratio")
+        val SHOW_SAFE_GUIDES = booleanPreferencesKey("show_safe_guides")
         val CLOCK_STYLE = stringPreferencesKey("clock_style")
         val CLOCK_FONT = stringPreferencesKey("clock_font")
         val CLOCK_SIZE = floatPreferencesKey("clock_size")
@@ -62,6 +70,7 @@ class DepthPreferencesRepository(private val context: Context) {
         val CLOCK_OPACITY = floatPreferencesKey("clock_opacity")
         val CLOCK_LETTER_SPACING = floatPreferencesKey("clock_letter_spacing")
         val CLOCK_WIDTH_SCALE = floatPreferencesKey("clock_width_scale")
+        val CLOCK_HEIGHT_SCALE = floatPreferencesKey("clock_height_scale")
         val CLOCK_LINE_HEIGHT = floatPreferencesKey("clock_line_height")
         val CLOCK_ALIGN = stringPreferencesKey("clock_align")
         val CLOCK_COLOR_MODE = stringPreferencesKey("clock_color_mode")
@@ -176,19 +185,27 @@ class DepthPreferencesRepository(private val context: Context) {
             prefs[Keys.MASK_THRESHOLD] = updated.maskThreshold.coerceIn(0.15f, 0.85f)
             prefs[Keys.EDGE_FEATHER] = updated.edgeFeatherPx.coerceIn(0f, 10f)
             prefs[Keys.EDGE_DECONTAMINATION] = updated.edgeDecontamination
-            prefs[Keys.SUBJECT_SCALE] = updated.subjectScale.coerceIn(0.7f, 1.8f)
-            prefs[Keys.SUBJECT_OFFSET_X] = updated.subjectOffsetX.coerceIn(-0.45f, 0.45f)
-            prefs[Keys.SUBJECT_OFFSET_Y] = updated.subjectOffsetY.coerceIn(-0.40f, 0.40f)
+            prefs[Keys.BG_SCALE] = updated.bgScale.coerceIn(0.8f, 3.0f)
+            prefs[Keys.BG_OFFSET_X] = updated.bgOffsetX.coerceIn(-0.6f, 0.6f)
+            prefs[Keys.BG_OFFSET_Y] = updated.bgOffsetY.coerceIn(-0.6f, 0.6f)
+            prefs[Keys.BG_ROTATION_DEG] = updated.bgRotationDeg.coerceIn(-180f, 180f)
+            prefs[Keys.SUBJECT_SCALE] = updated.subjectScale.coerceIn(0.5f, 2.5f)
+            prefs[Keys.SUBJECT_OFFSET_X] = updated.subjectOffsetX.coerceIn(-0.6f, 0.6f)
+            prefs[Keys.SUBJECT_OFFSET_Y] = updated.subjectOffsetY.coerceIn(-0.6f, 0.6f)
+            prefs[Keys.SUBJECT_ROTATION_DEG] = updated.subjectRotationDeg.coerceIn(-180f, 180f)
+            prefs[Keys.TARGET_ASPECT] = updated.targetAspectRatio.name
+            prefs[Keys.SHOW_SAFE_GUIDES] = updated.showSafeAreaGuides
             prefs[Keys.CLOCK_STYLE] = updated.clockStyle.name
             prefs[Keys.CLOCK_FONT] = updated.clockFont.name
-            prefs[Keys.CLOCK_SIZE] = updated.clockSizeSp.coerceIn(60f, 170f)
+            prefs[Keys.CLOCK_SIZE] = updated.clockSizeSp.coerceIn(56f, 180f)
             prefs[Keys.CLOCK_WEIGHT] = updated.clockWeightValue.coerceIn(200, 900)
-            prefs[Keys.CLOCK_OFFSET_X] = updated.clockOffsetX.coerceIn(-0.35f, 0.35f)
-            prefs[Keys.CLOCK_OFFSET_Y] = updated.clockOffsetY.coerceIn(-0.18f, 0.45f)
-            prefs[Keys.CLOCK_OPACITY] = updated.clockOpacity.coerceIn(0.30f, 1.0f)
+            prefs[Keys.CLOCK_OFFSET_X] = updated.clockOffsetX.coerceIn(-0.40f, 0.40f)
+            prefs[Keys.CLOCK_OFFSET_Y] = updated.clockOffsetY.coerceIn(-0.12f, 0.65f)
+            prefs[Keys.CLOCK_OPACITY] = updated.clockOpacity.coerceIn(0.25f, 1.0f)
             prefs[Keys.CLOCK_LETTER_SPACING] = updated.clockLetterSpacingSp.coerceIn(-8f, 16f)
-            prefs[Keys.CLOCK_WIDTH_SCALE] = updated.clockWidthScale.coerceIn(0.75f, 1.25f)
-            prefs[Keys.CLOCK_LINE_HEIGHT] = updated.clockLineHeightFactor.coerceIn(0.72f, 1.2f)
+            prefs[Keys.CLOCK_WIDTH_SCALE] = updated.clockWidthScale.coerceIn(0.70f, 1.30f)
+            prefs[Keys.CLOCK_HEIGHT_SCALE] = updated.clockHeightScale.coerceIn(0.70f, 1.45f)
+            prefs[Keys.CLOCK_LINE_HEIGHT] = updated.clockLineHeightFactor.coerceIn(0.70f, 1.25f)
             prefs[Keys.CLOCK_ALIGN] = updated.clockAlign.name
             prefs[Keys.CLOCK_COLOR_MODE] = updated.clockColorMode.name
             prefs[Keys.USE_24H] = updated.use24HourFormat
@@ -260,18 +277,26 @@ class DepthPreferencesRepository(private val context: Context) {
             maskThreshold = prefs[Keys.MASK_THRESHOLD] ?: 0.48f,
             edgeFeatherPx = prefs[Keys.EDGE_FEATHER] ?: 3.0f,
             edgeDecontamination = prefs[Keys.EDGE_DECONTAMINATION] ?: true,
+            bgScale = prefs[Keys.BG_SCALE] ?: 1.0f,
+            bgOffsetX = prefs[Keys.BG_OFFSET_X] ?: 0f,
+            bgOffsetY = prefs[Keys.BG_OFFSET_Y] ?: 0f,
+            bgRotationDeg = prefs[Keys.BG_ROTATION_DEG] ?: 0f,
             subjectScale = prefs[Keys.SUBJECT_SCALE] ?: 1.0f,
             subjectOffsetX = prefs[Keys.SUBJECT_OFFSET_X] ?: 0f,
             subjectOffsetY = prefs[Keys.SUBJECT_OFFSET_Y] ?: 0f,
+            subjectRotationDeg = prefs[Keys.SUBJECT_ROTATION_DEG] ?: 0f,
+            targetAspectRatio = safeEnum(prefs[Keys.TARGET_ASPECT], AspectRatioPreset.DEVICE),
+            showSafeAreaGuides = prefs[Keys.SHOW_SAFE_GUIDES] ?: true,
             clockStyle = migratedStyle,
             clockFont = safeEnum(prefs[Keys.CLOCK_FONT], ClockFontFamily.INTER),
-            clockSizeSp = prefs[Keys.CLOCK_SIZE] ?: 116f,
+            clockSizeSp = prefs[Keys.CLOCK_SIZE] ?: 112f,
             clockWeightValue = prefs[Keys.CLOCK_WEIGHT] ?: 700,
             clockOffsetX = prefs[Keys.CLOCK_OFFSET_X] ?: 0f,
-            clockOffsetY = prefs[Keys.CLOCK_OFFSET_Y] ?: -0.02f,
+            clockOffsetY = prefs[Keys.CLOCK_OFFSET_Y] ?: 0.0f,
             clockOpacity = prefs[Keys.CLOCK_OPACITY] ?: 0.90f,
             clockLetterSpacingSp = prefs[Keys.CLOCK_LETTER_SPACING] ?: -2.0f,
             clockWidthScale = prefs[Keys.CLOCK_WIDTH_SCALE] ?: 1.0f,
+            clockHeightScale = prefs[Keys.CLOCK_HEIGHT_SCALE] ?: 1.0f,
             clockLineHeightFactor = prefs[Keys.CLOCK_LINE_HEIGHT] ?: 0.86f,
             clockAlign = safeEnum(prefs[Keys.CLOCK_ALIGN], ClockAlign.CENTER),
             clockColorMode = safeEnum(prefs[Keys.CLOCK_COLOR_MODE], ClockColorMode.WHITE),

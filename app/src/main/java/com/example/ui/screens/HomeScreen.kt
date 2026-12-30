@@ -53,7 +53,7 @@ import coil.compose.AsyncImage
 import com.example.data.model.DepthProcessingState
 import com.example.data.model.DepthProject
 import com.example.data.model.WallpaperItem
-import com.example.ui.components.DepthSceneCanvas
+import com.example.ui.components.PhoneDevicePreviewFrame
 import com.example.ui.theme.EmeraldStatus
 import com.example.ui.viewmodel.MainUiState
 import java.io.File
@@ -136,39 +136,51 @@ fun HomeScreen(
             }
         }
 
-        // Featured Hero Preview
+        // Featured Portrait Device Hero Preview
         item {
-            Box(
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = cs.surfaceVariant.copy(alpha = 0.50f),
+                border = BorderStroke(1.dp, cs.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(370.dp)
-                    .clip(RoundedCornerShape(28.dp))
                     .clickable(onClick = onOpenLivePreview)
                     .testTag("home_hero_preview"),
             ) {
-                DepthSceneCanvas(
-                    config = uiState.config,
-                    backgroundBitmap = uiState.baseBitmap,
-                    foregroundBitmap = uiState.foregroundBitmap,
-                    autoClockDark = autoDark,
-                    weather = uiState.weather,
-                    enableAmbientMotion = true,
-                    clockScaleFactor = 0.72f,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                // Subtle bottom control scrim
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.76f))
-                            )
-                        )
-                        .padding(16.dp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(14.dp),
                 ) {
+                    val proc = uiState.depthState as? DepthProcessingState.Processing
+                    if (proc != null) {
+                        LinearProgressIndicator(
+                            progress = { proc.progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(50)),
+                            color = cs.primary,
+                            trackColor = cs.surface,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    PhoneDevicePreviewFrame(
+                        targetMetrics = uiState.targetMetrics,
+                        config = uiState.config,
+                        backgroundBitmap = uiState.baseBitmap,
+                        foregroundBitmap = uiState.foregroundBitmap,
+                        autoClockDark = autoDark,
+                        weather = uiState.weather,
+                        enableAmbientMotion = true,
+                        showClockOverlay = true,
+                        showSafeAreaGuides = false,
+                        showCameraCutout = true,
+                        modifier = Modifier.height(340.dp),
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -178,22 +190,22 @@ fun HomeScreen(
                             Text(
                                 text = uiState.activeWallpaper?.title ?: "Featured Depth Wallpaper",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = cs.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val subtitle = when (val ds = uiState.depthState) {
                                 is DepthProcessingState.Ready ->
-                                    "${ds.engineUsed}${if (ds.processingTimeMs > 0L) " · ${ds.processingTimeMs} ms" else ""}"
+                                    "${ds.engineUsed}${if (ds.processingTimeMs > 0L) " · ${ds.processingTimeMs} ms" else ""} · ${uiState.targetMetrics.label}"
                                 is DepthProcessingState.Processing -> ds.stageLabel
-                                is DepthProcessingState.Fallback -> ds.reason
+                                is DepthProcessingState.Fallback -> "No mask · ${ds.reason}"
                                 is DepthProcessingState.Error -> ds.message
                                 DepthProcessingState.Idle -> "Tap for full-screen preview & apply"
                             }
                             Text(
                                 text = subtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.80f),
+                                color = cs.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -213,19 +225,6 @@ fun HomeScreen(
                             }
                         }
                     }
-                }
-
-                val proc = uiState.depthState as? DepthProcessingState.Processing
-                if (proc != null) {
-                    LinearProgressIndicator(
-                        progress = { proc.progress },
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(3.dp),
-                        color = cs.primary,
-                        trackColor = Color.Black.copy(alpha = 0.25f),
-                    )
                 }
             }
         }

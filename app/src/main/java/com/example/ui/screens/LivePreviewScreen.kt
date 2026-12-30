@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -78,7 +79,15 @@ fun LivePreviewScreen(
         ?: (uiState.depthState as? DepthProcessingState.Fallback)?.autoClockDark
         ?: false
 
-    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        val ratio = uiState.targetMetrics.aspectRatio.coerceIn(0.4f, 0.9f)
+        val containerRatio = if (maxHeight.value > 0f) maxWidth / maxHeight else ratio
+        val previewW = if (containerRatio > ratio) maxHeight * ratio else maxWidth
+        val previewH = if (containerRatio > ratio) maxHeight else maxWidth / ratio
+
         DepthSceneCanvas(
             config = cfg,
             backgroundBitmap = uiState.baseBitmap,
@@ -88,13 +97,16 @@ fun LivePreviewScreen(
             parallaxNormalized = parallax,
             enableAmbientMotion = true,
             showClockOverlay = includeClockInExport,
-            clockScaleFactor = 1.0f,
-            modifier = Modifier.fillMaxSize(),
+            showSafeAreaGuides = false,
+            statusBarTopFraction = uiState.targetMetrics.statusBarTopFraction,
+            bottomSafeFraction = uiState.targetMetrics.bottomSafeFraction,
+            modifier = Modifier.size(width = previewW, height = previewH),
         )
 
         // Top controls
         Row(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),

@@ -167,19 +167,30 @@ data class DepthConfig(
     val maskThreshold: Float = 0.48f,
     val edgeFeatherPx: Float = 3.0f,
     val edgeDecontamination: Boolean = true,
+    // Independent Background transforms (normalized to frame W/H)
+    val bgScale: Float = 1.0f,
+    val bgOffsetX: Float = 0f,
+    val bgOffsetY: Float = 0f,
+    val bgRotationDeg: Float = 0f,
+    // Independent Foreground transforms (normalized to frame W/H)
     val subjectScale: Float = 1.0f,
     val subjectOffsetX: Float = 0f,
     val subjectOffsetY: Float = 0f,
-    // Clock typography
+    val subjectRotationDeg: Float = 0f,
+    // Target phone aspect ratio & editor guides
+    val targetAspectRatio: AspectRatioPreset = AspectRatioPreset.DEVICE,
+    val showSafeAreaGuides: Boolean = true,
+    // Clock typography (normalized to 390 design width)
     val clockStyle: ClockStylePreset = ClockStylePreset.CLASSIC_DEPTH,
     val clockFont: ClockFontFamily = ClockFontFamily.INTER,
-    val clockSizeSp: Float = 116f,
+    val clockSizeSp: Float = 112f,
     val clockWeightValue: Int = 700,
     val clockOffsetX: Float = 0f,
-    val clockOffsetY: Float = -0.02f,
+    val clockOffsetY: Float = 0.0f,
     val clockOpacity: Float = 0.90f,
     val clockLetterSpacingSp: Float = -2.0f,
     val clockWidthScale: Float = 1.0f,
+    val clockHeightScale: Float = 1.0f,
     val clockLineHeightFactor: Float = 0.86f,
     val clockAlign: ClockAlign = ClockAlign.CENTER,
     val clockColorMode: ClockColorMode = ClockColorMode.WHITE,
@@ -211,6 +222,15 @@ data class DepthConfig(
     val appearanceMode: AppearanceMode = AppearanceMode.DARK,
     val exportQuality: ExportQuality = ExportQuality.HIGH,
     val maxProcessingSizePx: Int = 1080,
+)
+
+data class TargetDeviceMetrics(
+    val widthPx: Int,
+    val heightPx: Int,
+    val aspectRatio: Float, // width / height
+    val label: String,
+    val statusBarTopFraction: Float = 0.048f,
+    val bottomSafeFraction: Float = 0.052f,
 )
 
 @Serializable

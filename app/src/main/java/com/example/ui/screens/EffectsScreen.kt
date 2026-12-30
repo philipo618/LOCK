@@ -34,7 +34,7 @@ import com.example.data.model.DepthConfig
 import com.example.data.model.DepthProcessingState
 import com.example.data.model.SceneEffectMode
 import com.example.system.rememberParallaxOffset
-import com.example.ui.components.DepthSceneCanvas
+import com.example.ui.components.PhoneDevicePreviewFrame
 import com.example.ui.viewmodel.MainUiState
 import kotlin.math.roundToInt
 
@@ -88,15 +88,16 @@ fun EffectsScreen(
             }
         }
 
-        // Live interactive 3D scene viewport
+        // Live interactive portrait 3D scene viewport
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(310.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                DepthSceneCanvas(
+                PhoneDevicePreviewFrame(
+                    targetMetrics = uiState.targetMetrics,
                     config = cfg,
                     backgroundBitmap = uiState.baseBitmap,
                     foregroundBitmap = uiState.foregroundBitmap,
@@ -104,8 +105,10 @@ fun EffectsScreen(
                     weather = uiState.weather,
                     parallaxNormalized = parallaxOffset,
                     enableAmbientMotion = true,
-                    clockScaleFactor = 0.65f,
-                    modifier = Modifier.fillMaxSize(),
+                    showClockOverlay = true,
+                    showSafeAreaGuides = false,
+                    showCameraCutout = true,
+                    modifier = Modifier.height(360.dp),
                 )
             }
         }
