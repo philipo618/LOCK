@@ -19,6 +19,7 @@ data class LockScreenStatusSnapshot(
     val notificationAccessGranted: Boolean,
     val batteryOptimizationIgnored: Boolean,
     val postNotificationsGranted: Boolean,
+    val readPhoneStateGranted: Boolean = false,
     val serviceRunning: Boolean,
     val isKeyguardSecure: Boolean,
     val isSamsungDevice: Boolean,
@@ -74,6 +75,10 @@ object LockScreenPermissions {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun isReadPhoneStateGranted(context: Context): Boolean {
+        return CarrierInfoMonitor.hasReadPhoneStatePermission(context)
+    }
+
     fun isKeyguardSecure(context: Context): Boolean {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
         return km.isKeyguardSecure
@@ -92,6 +97,7 @@ object LockScreenPermissions {
         val notifAccess = isNotificationAccessGranted(context)
         val batteryIgnored = isIgnoringBatteryOptimizations(context)
         val postNotif = isPostNotificationsGranted(context)
+        val phoneState = isReadPhoneStateGranted(context)
         val needsOverlay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         return LockScreenStatusSnapshot(
             isEnabledInApp = isEnabledInApp,
@@ -99,6 +105,7 @@ object LockScreenPermissions {
             notificationAccessGranted = notifAccess,
             batteryOptimizationIgnored = batteryIgnored,
             postNotificationsGranted = postNotif,
+            readPhoneStateGranted = phoneState,
             serviceRunning = serviceRunning,
             isKeyguardSecure = isKeyguardSecure(context),
             isSamsungDevice = isSamsungDevice(),

@@ -11,6 +11,7 @@ class AppContainer(application: Application) {
     val wallpaperRepository = WallpaperRepository(application, preferencesRepository)
     val depthSegmentationEngine = DepthSegmentationEngine(application, wallpaperRepository)
     val weatherRepository = WeatherRepository(application)
+    val lockScreenCache = com.example.lockscreen.LockScreenSessionCache()
 }
 
 class PDDepthApplication : Application() {

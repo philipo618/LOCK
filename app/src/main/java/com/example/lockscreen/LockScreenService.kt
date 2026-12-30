@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.PDDepthApplication
 import com.example.R
+import com.example.data.model.DepthProcessingState
 import com.example.system.LockScreenPermissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,11 +31,14 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground service keeping a dynamic [BroadcastReceiver] alive for
- * ACTION_SCREEN_ON, ACTION_SCREEN_OFF, and ACTION_USER_PRESENT events.
+ * ACTION_SCREEN_OFF, ACTION_SCREEN_ON, and ACTION_USER_PRESENT events.
  *
- * On Android 10 (API 29) and newer, background Activity launches from BroadcastReceivers
- * require SYSTEM_ALERT_WINDOW (checked honestly via [LockScreenPermissions.canDrawOverlays]).
- * This service never bypasses Keyguard or fakes device security.
+ * Pre-staging strategy for Samsung Galaxy S9+ / Android 10:
+ * - On ACTION_SCREEN_OFF: launches [LockScreenActivity] silently with EXTRA_PRE_STAGE=true
+ *   (no screen wake!), so the 3D Depth Lock Screen is already rendered in front of Keyguard
+ *   before the user presses Power.
+ * - On ACTION_SCREEN_ON: acts as an instant fallback if the activity was trimmed during sleep.
+ * - Never bypasses Android/Samsung secure Keyguard.
  */
 class LockScreenService : Service() {
 
@@ -53,12 +57,16 @@ class LockScreenService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     isDeviceScreenUnlocked = false
-                    // Note: Launching on SCREEN_OFF helps avoid brief flash on some Android 9/10 ROMs
-                    // when overlay exemption is granted, while SCREEN_ON acts as safety net.
+                    if (cachedEnabled && cachedWakeOnScreenOn) {
+                        // Pre-stage silently so the 3D depth interface appears FIRST on Power wake
+                        // without flashing the stock Samsung lock screen.
+                        launchCustomLockScreen(context, preStage = true)
+                    }
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     if (cachedEnabled && cachedWakeOnScreenOn && !isDeviceScreenUnlocked) {
-                        launchCustomLockScreen(context)
+                        // Safety fallback in case the pre-staged activity was reclaimed while asleep
+                        launchCustomLockScreen(context, preStage = false)
                     }
                 }
                 Intent.ACTION_USER_PRESENT -> {
@@ -84,6 +92,8 @@ class LockScreenService : Service() {
                     cachedWakeOnScreenOn = cfg.wakeOnScreenOn
                     if (!cfg.lockScreenEnabled) {
                         stopSelf()
+                    } else {
+                        warmDepthCacheIfNeeded(app)
                     }
                 }
             }
@@ -103,10 +113,20 @@ class LockScreenService : Service() {
                 cachedWakeOnScreenOn = cfg.wakeOnScreenOn
                 if (!cfg.lockScreenEnabled) {
                     stopSelf()
+                } else {
+                    warmDepthCacheIfNeeded(app)
                 }
             }
         }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep listener resilient if the user swipes away the main studio task from Recents
+        if (cachedEnabled) {
+            start(applicationContext)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -117,6 +137,53 @@ class LockScreenService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun warmDepthCacheIfNeeded(app: PDDepthApplication) {
+        scope.launch(Dispatchers.IO) {
+            val container = app.container
+            val cfg = runCatching { container.preferencesRepository.configFlow.first() }.getOrNull() ?: return@launch
+            val wps = runCatching { container.wallpaperRepository.allWallpapersFlow.first() }.getOrNull()
+                ?: container.wallpaperRepository.curatedWallpapers
+            val active = wps.find { it.id == cfg.selectedWallpaperId } ?: wps.firstOrNull() ?: return@launch
+            if (container.lockScreenCache.wallpaperId == active.id && container.lockScreenCache.baseBitmap != null) {
+                return@launch
+            }
+            val base = runCatching {
+                container.depthSegmentationEngine.loadWallpaperBitmap(active, cfg.maxProcessingSizePx)
+            }.getOrNull() ?: return@launch
+            var fg: android.graphics.Bitmap? = null
+            var autoDark = false
+            if (cfg.depthEffectEnabled) {
+                val result = runCatching {
+                    container.depthSegmentationEngine.processWallpaper(
+                        item = active,
+                        depthEnabled = true,
+                        mode = cfg.segmentationMode,
+                        threshold = cfg.maskThreshold,
+                        featherPx = cfg.edgeFeatherPx,
+                        maxSizePx = cfg.maxProcessingSizePx,
+                        edgeDecontamination = cfg.edgeDecontamination,
+                        forceReprocess = false,
+                        onProgress = { _, _ -> },
+                    )
+                }.getOrNull()
+                when (result) {
+                    is DepthProcessingState.Ready -> {
+                        autoDark = result.autoClockDark
+                        fg = container.depthSegmentationEngine.loadForegroundBitmap(result.foregroundMaskPath)
+                    }
+                    is DepthProcessingState.Fallback -> autoDark = result.autoClockDark
+                    else -> Unit
+                }
+            }
+            container.lockScreenCache.update(
+                wallpaperId = active.id,
+                base = base,
+                foreground = fg,
+                autoClockDark = autoDark,
+            )
+        }
+    }
 
     private fun startForegroundSafely() {
         val notification = buildNotification()
@@ -131,7 +198,7 @@ class LockScreenService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
         }.onFailure {
-            startForeground(NOTIFICATION_ID, notification)
+            runCatching { startForeground(NOTIFICATION_ID, notification) }
         }
     }
 
@@ -180,6 +247,7 @@ class LockScreenService : Service() {
     private fun registerScreenReceiver() {
         if (screenReceiverRegistered) return
         val filter = IntentFilter().apply {
+            priority = IntentFilter.SYSTEM_HIGH_PRIORITY
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
@@ -206,12 +274,15 @@ class LockScreenService : Service() {
         screenReceiverRegistered = false
     }
 
-    private fun launchCustomLockScreen(context: Context) {
+    private fun launchCustomLockScreen(context: Context, preStage: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !LockScreenPermissions.canDrawOverlays(context)) {
-            // Respect Android 10+ BAL restrictions honestly — do not attempt blocked workarounds.
             return
         }
-        val intent = LockScreenActivity.createIntent(context, isTestMode = false)
+        val intent = LockScreenActivity.createIntent(
+            context = context,
+            isTestMode = false,
+            preStage = preStage,
+        )
         runCatching { context.startActivity(intent) }
     }
 

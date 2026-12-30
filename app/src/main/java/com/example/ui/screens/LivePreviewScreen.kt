@@ -16,11 +16,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DepthProcessingState
 import com.example.lockscreen.LockScreenSurface
 import com.example.system.rememberBatteryStatus
+import com.example.system.rememberCarrierStatus
 import com.example.ui.viewmodel.MainUiState
 
 /**
@@ -40,7 +42,9 @@ fun LivePreviewScreen(
 ) {
     BackHandler(onBack = onClose)
 
+    val context = LocalContext.current
     val batteryStatus = rememberBatteryStatus()
+    val carrierStatus = rememberCarrierStatus()
     val autoDark = (uiState.depthState as? DepthProcessingState.Ready)?.autoClockDark
         ?: (uiState.depthState as? DepthProcessingState.Fallback)?.autoClockDark
         ?: false
@@ -57,11 +61,26 @@ fun LivePreviewScreen(
             autoClockDark = autoDark,
             weather = uiState.weather,
             batteryStatus = batteryStatus,
+            carrierStatus = carrierStatus,
             notifications = uiState.activeNotifications,
             notificationAccessGranted = uiState.lockScreenStatus.notificationAccessGranted,
             isKeyguardSecure = uiState.lockScreenStatus.isKeyguardSecure,
             isTestMode = true,
             onDismissNotification = onDismissNotification,
+            onOpenNotification = { item ->
+                val sent = runCatching {
+                    item.contentIntent?.send()
+                }.isSuccess
+                if (!sent) {
+                    val launchIntent = context.packageManager.getLaunchIntentForPackage(item.packageName)
+                    if (launchIntent != null) {
+                        runCatching { context.startActivity(launchIntent) }
+                            .onFailure { onShowMessage("Could not open ${item.appName}.") }
+                    } else {
+                        onShowMessage("Preview only — ${item.appName} will open after unlocking.")
+                    }
+                }
+            },
             onUnlockRequested = onClose,
             onStatusMessage = onShowMessage,
         )

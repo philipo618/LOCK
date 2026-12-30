@@ -8,9 +8,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -28,14 +29,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.BatteryFull
-import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
@@ -56,7 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -74,10 +74,12 @@ import com.example.data.model.SceneEffectMode
 import com.example.data.model.WeatherSnapshot
 import com.example.notifications.LockNotificationItem
 import com.example.system.BatteryStatus
+import com.example.system.CarrierStatus
 import com.example.system.LockScreenHardwareActions
 import com.example.system.rememberHardwareTorchState
 import com.example.system.rememberParallaxOffset
 import com.example.ui.components.DepthSceneCanvas
+import com.example.ui.components.IphoneBatteryPill
 import com.example.ui.components.LockScreenQuickShortcutsRow
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -87,13 +89,15 @@ import kotlin.math.roundToInt
 
 /**
  * Shared production Custom Lock Screen surface rendered identically inside:
- *   1. Real [LockScreenActivity] when the device wakes
+ *   1. Real [LockScreenActivity] (pre-staged on SCREEN_OFF for instant 3D wake)
  *   2. Interactive in-app Lock Screen preview ([com.example.ui.screens.LivePreviewScreen])
  *
- * Includes real Depth Effect (clock behind foreground subject), optional 3D Scene tilt,
- * real battery % & charging state, genuine notification listener previews with dismissal
- * and privacy redaction, iPhone-style translucent Torch & Camera shortcuts, and an
- * elegant swipe-up gesture with light reveal handing off to Android Keyguard.
+ * Matches the approved status-bar visual reference:
+ *   - Left: Lock icon + real Single/Dual SIM carrier names + compact signal bars (1, 2)
+ *   - Right: Translucent dark grey pill housing optional percentage + horizontal iPhone-style
+ *     battery glyph with brief charging-start pulse and rotating multi-color charging rim.
+ *   - Bottom: Refined tappable notification cards (open destination app respecting Keyguard),
+ *     iPhone-style Torch & Camera shortcuts, and swipe-up light-beam unlock gesture.
  */
 @Composable
 fun LockScreenSurface(
@@ -103,11 +107,13 @@ fun LockScreenSurface(
     autoClockDark: Boolean,
     weather: WeatherSnapshot?,
     batteryStatus: BatteryStatus,
+    carrierStatus: CarrierStatus = CarrierStatus(),
     notifications: List<LockNotificationItem>,
     notificationAccessGranted: Boolean,
     isKeyguardSecure: Boolean,
     isTestMode: Boolean,
     onDismissNotification: (String) -> Unit,
+    onOpenNotification: (LockNotificationItem) -> Unit = {},
     onUnlockRequested: () -> Unit,
     onStatusMessage: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -188,27 +194,58 @@ fun LockScreenSurface(
             )
         }
 
-        // Top OS-style Status Strip: Lock Icon + Test Badge (only if testing) + Real Battery %
+        // Refined Top Status Bar matching uploaded reference:
+        // Left: Lock icon + Real SIM Carrier name(s) + 1/2 Signal Bars
+        // Right: Dark grey translucent Battery Pill with rotating charging ring
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .padding(horizontal = 18.dp, vertical = 10.dp)
                 .alpha(contentAlpha),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Left cluster: Lock + Real Carrier Name(s) + Signal Bars
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.weight(1f, fill = false).padding(end = 10.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = if (isKeyguardSecure) "Device security active" else "Lock screen",
-                    tint = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier.size(15.dp),
+                    tint = Color.White.copy(alpha = 0.94f),
+                    modifier = Modifier.size(16.dp),
                 )
+
+                if (config.showCarrierOnLock && !carrierStatus.isEmpty) {
+                    Text(
+                        text = carrierStatus.displayText,
+                        color = Color.White.copy(alpha = 0.95f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .widthIn(max = 188.dp)
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("lock_carrier_text"),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        carrierStatus.sims.forEachIndexed { idx, sim ->
+                            SignalBarsWithSlot(
+                                slotNumber = if (carrierStatus.isDualSim) idx + 1 else null,
+                                level = sim.signalLevel,
+                            )
+                        }
+                    }
+                }
+
                 if (isTestMode) {
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -216,55 +253,29 @@ fun LockScreenSurface(
                         border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
                     ) {
                         Text(
-                            text = "Test Mode",
+                            text = "Test",
                             color = Color.White,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 }
             }
 
+            // Right cluster: Translucent grey pill with rotating charging ring + horizontal iPhone battery
             if (config.showBatteryOnLock && batteryStatus.isValid) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.34f),
-                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                            .testTag("lock_battery_badge"),
-                    ) {
-                        val batIcon = when {
-                            batteryStatus.isCharging -> Icons.Rounded.BatteryChargingFull
-                            batteryStatus.percent >= 90 -> Icons.Rounded.BatteryFull
-                            else -> Icons.Rounded.BatteryStd
-                        }
-                        val tint = if (batteryStatus.isCharging) Color(0xFF4ADE80) else Color.White
-                        Icon(batIcon, contentDescription = "Battery", tint = tint, modifier = Modifier.size(15.dp))
-                        val suffix = if (batteryStatus.isCharging && batteryStatus.chargeSourceLabel.isNotBlank()) {
-                            " · ${batteryStatus.chargeSourceLabel}"
-                        } else if (batteryStatus.isCharging) {
-                            " · Charging"
-                        } else {
-                            ""
-                        }
-                        Text(
-                            text = "${batteryStatus.percent}%$suffix",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
+                IphoneBatteryPill(
+                    percent = batteryStatus.percent,
+                    isCharging = batteryStatus.isCharging,
+                    isFull = batteryStatus.isFull,
+                    showPercentage = config.showBatteryPercentageOnLock,
+                    modifier = Modifier.testTag("lock_battery_badge"),
+                )
             }
         }
 
-        // Bottom Lock Screen Chrome: Real Notifications + Torch/Camera + Swipe-to-Unlock
+        // Bottom Lock Screen Chrome: Tappable Notifications + Torch/Camera + Swipe-to-Unlock
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -283,7 +294,6 @@ fun LockScreenSurface(
                 .offset { IntOffset(0, (animatedDragY * 0.45f).roundToInt()) },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Genuine Notification Preview Stack (hidden gracefully if disabled or empty)
             AnimatedVisibility(
                 visible = config.showNotificationsOnLock,
                 enter = fadeIn(),
@@ -296,13 +306,13 @@ fun LockScreenSurface(
                     expanded = notificationsExpanded,
                     onToggleExpand = { notificationsExpanded = !notificationsExpanded },
                     onDismiss = onDismissNotification,
+                    onOpen = onOpenNotification,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
 
-            // iPhone-style translucent Torch (bottom-left) & Camera (bottom-right) + Center Swipe Hint
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (config.showLockScreenShortcuts) {
                     LockScreenQuickShortcutsRow(
@@ -352,7 +362,6 @@ fun LockScreenSurface(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Authentic bottom gesture pill
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.32f)
@@ -365,6 +374,46 @@ fun LockScreenSurface(
 }
 
 @Composable
+private fun SignalBarsWithSlot(
+    slotNumber: Int?,
+    level: Int,
+) {
+    val activeBars = level.coerceIn(0, 4)
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        if (slotNumber != null) {
+            Text(
+                text = slotNumber.toString(),
+                color = Color.White.copy(alpha = 0.90f),
+                fontSize = 7.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 7.sp,
+                modifier = Modifier.padding(bottom = 5.dp),
+            )
+        }
+        Canvas(modifier = Modifier.size(width = 13.dp, height = 11.dp)) {
+            val barCount = 4
+            val gap = 1.6.dp.toPx()
+            val barW = (size.width - gap * (barCount - 1)) / barCount
+            for (i in 0 until barCount) {
+                val frac = (i + 1) / barCount.toFloat()
+                val bh = size.height * (0.28f + 0.72f * frac)
+                val x = i * (barW + gap)
+                val color = if (i < activeBars) Color.White else Color.White.copy(alpha = 0.30f)
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(x, size.height - bh),
+                    size = Size(barW, bh),
+                    cornerRadius = CornerRadius(barW * 0.45f, barW * 0.45f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LockNotificationStack(
     notifications: List<LockNotificationItem>,
     notificationAccessGranted: Boolean,
@@ -372,6 +421,7 @@ private fun LockNotificationStack(
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onDismiss: (String) -> Unit,
+    onOpen: (LockNotificationItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!notificationAccessGranted) {
@@ -416,12 +466,13 @@ private fun LockNotificationStack(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = if (expanded) 240.dp else 156.dp),
+                .heightIn(max = if (expanded) 248.dp else 164.dp),
         ) {
             items(visibleList, key = { it.key }) { item ->
                 NotificationGlassCard(
                     item = item,
                     hideSensitive = hideSensitiveContent,
+                    onOpen = { onOpen(item) },
                     onDismiss = { onDismiss(item.key) },
                 )
             }
@@ -429,15 +480,15 @@ private fun LockNotificationStack(
         if (hiddenCount > 0 || (expanded && notifications.size > 2)) {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = Color(0xFF0B1424).copy(alpha = 0.56f),
-                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)),
+                color = Color(0xFF0B1424).copy(alpha = 0.60f),
+                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.20f)),
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .clickable(onClick = onToggleExpand),
             ) {
                 Text(
                     text = if (hiddenCount > 0) "+$hiddenCount more notifications" else "Show fewer",
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = Color.White.copy(alpha = 0.90f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -451,6 +502,7 @@ private fun LockNotificationStack(
 private fun NotificationGlassCard(
     item: LockNotificationItem,
     hideSensitive: Boolean,
+    onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val timeText = remember(item.postTimeMs) {
@@ -460,29 +512,31 @@ private fun NotificationGlassCard(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0B1324).copy(alpha = 0.62f),
-        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f)),
+        color = Color(0xFF0B1324).copy(alpha = 0.68f),
+        border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.22f)),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpen)
             .testTag("lock_notification_card"),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 11.dp, bottom = 11.dp),
         ) {
             if (item.appIcon != null) {
                 Image(
                     bitmap = item.appIcon.asImageBitmap(),
                     contentDescription = item.appName,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(RoundedCornerShape(10.dp)),
                 )
             } else {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.White.copy(alpha = 0.14f)),
                 ) {
@@ -503,7 +557,7 @@ private fun NotificationGlassCard(
                 ) {
                     Text(
                         text = item.appName,
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = Color.White.copy(alpha = 0.76f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -511,7 +565,7 @@ private fun NotificationGlassCard(
                     )
                     Text(
                         text = timeText,
-                        color = Color.White.copy(alpha = 0.56f),
+                        color = Color.White.copy(alpha = 0.60f),
                         fontSize = 10.sp,
                     )
                 }
@@ -527,7 +581,7 @@ private fun NotificationGlassCard(
                 if (body.isNotBlank()) {
                     Text(
                         text = body,
-                        color = Color.White.copy(alpha = 0.80f),
+                        color = Color.White.copy(alpha = 0.82f),
                         fontSize = 11.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

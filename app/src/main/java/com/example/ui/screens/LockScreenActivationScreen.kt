@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -98,6 +99,16 @@ fun LockScreenActivationScreen(
     val postNotifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { onRefreshStatus() },
+    )
+
+    val phoneStateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            onRefreshStatus()
+            if (granted) {
+                onShowMessage("SIM carrier name access enabled.")
+            }
+        },
     )
 
     val openIntent: (android.content.Intent, String) -> Unit = { intent, fallback ->
@@ -292,6 +303,29 @@ fun LockScreenActivationScreen(
                         testTag = "activation_battery_row",
                     )
 
+                    PermissionStatusCard(
+                        icon = Icons.Rounded.SimCard,
+                        title = "SIM Carrier Names (Optional)",
+                        subtitle = if (status.readPhoneStateGranted) {
+                            "Granted — displays real Single or Dual SIM carrier names only (never phone numbers)"
+                        } else {
+                            "Optional — grant to show Dual SIM carrier names & 1/2 signal slots in the status bar"
+                        },
+                        isOk = status.readPhoneStateGranted,
+                        actionLabel = if (status.readPhoneStateGranted) "Manage" else "Allow",
+                        onAction = {
+                            if (!status.readPhoneStateGranted) {
+                                phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                            } else {
+                                openIntent(
+                                    LockScreenPermissions.buildAppDetailsIntent(context),
+                                    "Unable to open App Info settings.",
+                                )
+                            }
+                        },
+                        testTag = "activation_sim_carrier_row",
+                    )
+
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         PermissionStatusCard(
                             icon = Icons.Rounded.Info,
@@ -372,10 +406,22 @@ fun LockScreenActivationScreen(
                         onCheckedChange = { v -> onUpdateConfig { it.copy(wakeOnScreenOn = v) } },
                     )
                     ToggleRow(
+                        title = "Show SIM Carrier Names",
+                        subtitle = "Display real Single/Dual SIM names & signal bars on lock bar",
+                        checked = config.showCarrierOnLock,
+                        onCheckedChange = { v -> onUpdateConfig { it.copy(showCarrierOnLock = v) } },
+                    )
+                    ToggleRow(
                         title = "Show Battery & Charging",
-                        subtitle = "Real battery percentage & AC/USB/Wireless charging state",
+                        subtitle = "Horizontal battery icon with charging pulse & animated glow frame",
                         checked = config.showBatteryOnLock,
                         onCheckedChange = { v -> onUpdateConfig { it.copy(showBatteryOnLock = v) } },
+                    )
+                    ToggleRow(
+                        title = "Show Battery Percentage",
+                        subtitle = "Display numeric % beside the battery inside the pill frame",
+                        checked = config.showBatteryPercentageOnLock,
+                        onCheckedChange = { v -> onUpdateConfig { it.copy(showBatteryPercentageOnLock = v) } },
                     )
                     ToggleRow(
                         title = "Show Lock Screen Notifications",

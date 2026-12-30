@@ -28,9 +28,13 @@ import com.example.data.model.WeatherSnapshot
 import com.example.data.preferences.DepthPreferencesRepository
 import com.example.data.wallpaper.WallpaperRepository
 import com.example.data.weather.WeatherRepository
+import com.example.lockscreen.LockScreenSessionCache
 import com.example.notifications.LockNotificationItem
 import com.example.notifications.NotificationRepository
 import com.example.system.BatteryStatusMonitor
+import com.example.system.CarrierInfoMonitor
+import com.example.system.CarrierSimInfo
+import com.example.system.CarrierStatus
 import com.example.system.LockScreenPermissions
 import com.example.ui.components.renderCroppedPortraitBitmap
 import com.example.wallpaper.DepthCompositionEngine
@@ -39,6 +43,7 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +74,7 @@ class PDDepthEffectRobolectricTest {
         assertTrue("android.permission.FOREGROUND_SERVICE" in perms)
         assertTrue("android.permission.RECEIVE_BOOT_COMPLETED" in perms)
         assertTrue("android.permission.SYSTEM_ALERT_WINDOW" in perms)
+        assertTrue("android.permission.READ_PHONE_STATE" in perms)
 
         val activities = pkgInfo.activities?.map { it.name }?.toSet() ?: emptySet()
         assertTrue("com.example.lockscreen.LockScreenActivity" in activities)
@@ -444,7 +450,9 @@ class PDDepthEffectRobolectricTest {
         val cfg = DepthConfig(
             lockScreenEnabled = true,
             wakeOnScreenOn = true,
+            showCarrierOnLock = false,
             showBatteryOnLock = true,
+            showBatteryPercentageOnLock = false,
             showNotificationsOnLock = true,
             hideSensitiveNotifications = true,
             showSwipeUnlockHint = false,
@@ -455,6 +463,8 @@ class PDDepthEffectRobolectricTest {
         val decoded = Json.decodeFromString<DepthConfig>(Json.encodeToString(cfg))
         assertEquals(cfg, decoded)
         assertTrue(decoded.lockScreenEnabled)
+        assertFalse(decoded.showCarrierOnLock)
+        assertFalse(decoded.showBatteryPercentageOnLock)
         assertTrue(decoded.hideSensitiveNotifications)
         assertFalse(decoded.showSwipeUnlockHint)
 
@@ -462,5 +472,48 @@ class PDDepthEffectRobolectricTest {
         val classic = ClockFontFamily.entries.filter { it.category == FontCategory.CLASSIC }
         val elegant = ClockFontFamily.entries.filter { it.category == FontCategory.ELEGANT }
         assertEquals(13, modern.size + classic.size + elegant.size)
+    }
+
+    @Test
+    fun carrierInfoMonitorFormatsSingleAndDualSimLabels() {
+        assertEquals("Net A", CarrierInfoMonitor.cleanCarrierLabel("  Net   A  "))
+        assertEquals(18, CarrierInfoMonitor.cleanCarrierLabel("VeryLongCarrierOperatorName12345").length)
+
+        val empty = CarrierStatus()
+        assertTrue(empty.isEmpty)
+        assertFalse(empty.isDualSim)
+        assertEquals("", empty.displayText)
+
+        val single = CarrierStatus(sims = listOf(CarrierSimInfo(0, "SIM A", 3)))
+        assertFalse(single.isEmpty)
+        assertFalse(single.isDualSim)
+        assertEquals("SIM A", single.displayText)
+
+        val dual = CarrierStatus(
+            sims = listOf(
+                CarrierSimInfo(0, "SIM A", 4),
+                CarrierSimInfo(1, "SIM B", 2),
+            ),
+            hasPhonePermission = true,
+        )
+        assertTrue(dual.isDualSim)
+        assertEquals("SIM A | SIM B", dual.displayText)
+    }
+
+    @Test
+    fun lockScreenSessionCacheStoresAndClearsForegroundSafely() {
+        val cache = LockScreenSessionCache()
+        val bg = Bitmap.createBitmap(10, 20, Bitmap.Config.ARGB_8888)
+        val fg = Bitmap.createBitmap(10, 20, Bitmap.Config.ARGB_8888)
+
+        cache.update("wp_1", bg, fg, autoClockDark = true)
+        assertEquals("wp_1", cache.wallpaperId)
+        assertEquals(bg, cache.baseBitmap)
+        assertEquals(fg, cache.foregroundBitmap)
+        assertTrue(cache.autoClockDark)
+
+        cache.clearForegroundOnly()
+        assertEquals(bg, cache.baseBitmap)
+        assertNull(cache.foregroundBitmap)
     }
 }

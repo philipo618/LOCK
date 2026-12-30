@@ -106,7 +106,9 @@ class DepthPreferencesRepository(private val context: Context) {
         val PROJECTS_JSON = stringPreferencesKey("depth_projects_json")
         val LOCK_SCREEN_ENABLED = booleanPreferencesKey("custom_lock_screen_enabled")
         val WAKE_ON_SCREEN_ON = booleanPreferencesKey("wake_on_screen_on")
+        val SHOW_CARRIER_ON_LOCK = booleanPreferencesKey("show_carrier_on_lock")
         val SHOW_BATTERY_ON_LOCK = booleanPreferencesKey("show_battery_on_lock")
+        val SHOW_BATTERY_PCT_ON_LOCK = booleanPreferencesKey("show_battery_pct_on_lock")
         val SHOW_NOTIFICATIONS_ON_LOCK = booleanPreferencesKey("show_notifications_on_lock")
         val HIDE_SENSITIVE_NOTIFS = booleanPreferencesKey("hide_sensitive_notifications")
         val SHOW_SWIPE_UNLOCK_HINT = booleanPreferencesKey("show_swipe_unlock_hint")
@@ -240,7 +242,9 @@ class DepthPreferencesRepository(private val context: Context) {
             prefs[Keys.MAX_PROCESSING_SIZE] = updated.maxProcessingSizePx.coerceIn(720, 1440)
             prefs[Keys.LOCK_SCREEN_ENABLED] = updated.lockScreenEnabled
             prefs[Keys.WAKE_ON_SCREEN_ON] = updated.wakeOnScreenOn
+            prefs[Keys.SHOW_CARRIER_ON_LOCK] = updated.showCarrierOnLock
             prefs[Keys.SHOW_BATTERY_ON_LOCK] = updated.showBatteryOnLock
+            prefs[Keys.SHOW_BATTERY_PCT_ON_LOCK] = updated.showBatteryPercentageOnLock
             prefs[Keys.SHOW_NOTIFICATIONS_ON_LOCK] = updated.showNotificationsOnLock
             prefs[Keys.HIDE_SENSITIVE_NOTIFS] = updated.hideSensitiveNotifications
             prefs[Keys.SHOW_SWIPE_UNLOCK_HINT] = updated.showSwipeUnlockHint
@@ -337,7 +341,9 @@ class DepthPreferencesRepository(private val context: Context) {
             respectReducedMotion = prefs[Keys.RESPECT_REDUCED_MOTION] ?: true,
             lockScreenEnabled = prefs[Keys.LOCK_SCREEN_ENABLED] ?: false,
             wakeOnScreenOn = prefs[Keys.WAKE_ON_SCREEN_ON] ?: true,
+            showCarrierOnLock = prefs[Keys.SHOW_CARRIER_ON_LOCK] ?: true,
             showBatteryOnLock = prefs[Keys.SHOW_BATTERY_ON_LOCK] ?: true,
+            showBatteryPercentageOnLock = prefs[Keys.SHOW_BATTERY_PCT_ON_LOCK] ?: true,
             showNotificationsOnLock = prefs[Keys.SHOW_NOTIFICATIONS_ON_LOCK] ?: true,
             hideSensitiveNotifications = prefs[Keys.HIDE_SENSITIVE_NOTIFS] ?: false,
             showSwipeUnlockHint = prefs[Keys.SHOW_SWIPE_UNLOCK_HINT] ?: true,

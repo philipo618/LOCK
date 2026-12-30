@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Optional: reads real SIM carrier names only (never phone numbers) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
     <!-- Optional network access strictly for manual Open-Meteo city weather lookup -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -44,19 +46,19 @@
             </intent-filter>
         </activity>
 
-        <!-- Custom Lock Screen Activity shown when the device wakes (never bypasses secure Keyguard) -->
+        <!-- Custom Lock Screen Activity pre-staged on SCREEN_OFF so 3D depth UI appears first on wake -->
         <activity
             android:name=".lockscreen.LockScreenActivity"
-            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
             android:excludeFromRecents="true"
+            android:exported="false"
             android:launchMode="singleInstance"
             android:noHistory="false"
             android:screenOrientation="portrait"
             android:showForAllUsers="false"
             android:showWhenLocked="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.PDDepthEffect.LockScreen"
-            android:turnScreenOn="true" />
+            android:theme="@style/Theme.PDDepthEffect.LockScreen" />
 
         <!-- Foreground service holding dynamic ACTION_SCREEN_ON/OFF/USER_PRESENT receiver -->
         <service

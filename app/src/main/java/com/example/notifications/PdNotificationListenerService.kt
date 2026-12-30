@@ -97,6 +97,7 @@ class PdNotificationListenerService : NotificationListenerService() {
             isClearable = sbn.isClearable,
             appIcon = resolveAppIcon(sbn.packageName),
             hasSensitiveContent = sensitive,
+            contentIntent = notif.contentIntent,
         )
     }
 

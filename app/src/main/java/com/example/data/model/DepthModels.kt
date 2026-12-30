@@ -205,7 +205,9 @@ data class DepthConfig(
     // Custom Lock Screen activation & live overlay display
     val lockScreenEnabled: Boolean = false,
     val wakeOnScreenOn: Boolean = true,
+    val showCarrierOnLock: Boolean = true,
     val showBatteryOnLock: Boolean = true,
+    val showBatteryPercentageOnLock: Boolean = true,
     val showNotificationsOnLock: Boolean = true,
     val hideSensitiveNotifications: Boolean = false,
     val showSwipeUnlockHint: Boolean = true,

@@ -503,13 +503,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val path = depthEngine.saveManualCutout(active.id, editedCutout)
             if (path != null) {
-                _foregroundBitmap.value = editedCutout.copy(Bitmap.Config.ARGB_8888, false)
+                val fgCopy = editedCutout.copy(Bitmap.Config.ARGB_8888, false)
+                _foregroundBitmap.value = fgCopy
+                val autoDark = currentAutoDark()
+                container.lockScreenCache.update(
+                    wallpaperId = active.id,
+                    base = _baseBitmap.value,
+                    foreground = fgCopy,
+                    autoClockDark = autoDark,
+                )
                 _depthState.value = DepthProcessingState.Ready(
                     wallpaperId = active.id,
                     foregroundMaskPath = path,
                     engineUsed = "Manual Refined",
                     coveragePercent = 0,
-                    autoClockDark = currentAutoDark(),
+                    autoClockDark = autoDark,
                     hasManualEdits = true,
                     fromCache = false,
                 )
@@ -648,10 +656,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
             _depthState.value = result
-            _foregroundBitmap.value = if (result is DepthProcessingState.Ready) {
+            val fgBitmap = if (result is DepthProcessingState.Ready) {
                 depthEngine.loadForegroundBitmap(result.foregroundMaskPath)
             } else {
                 null
+            }
+            _foregroundBitmap.value = fgBitmap
+            val autoDark = when (result) {
+                is DepthProcessingState.Ready -> result.autoClockDark
+                is DepthProcessingState.Fallback -> result.autoClockDark
+                else -> false
+            }
+            if (fgBitmap != null) {
+                container.lockScreenCache.update(
+                    wallpaperId = item.id,
+                    base = base,
+                    foreground = fgBitmap,
+                    autoClockDark = autoDark,
+                )
+            } else {
+                container.lockScreenCache.update(
+                    wallpaperId = item.id,
+                    base = base,
+                    foreground = null,
+                    autoClockDark = autoDark,
+                )
+                container.lockScreenCache.clearForegroundOnly()
             }
             refreshCacheSize()
         }

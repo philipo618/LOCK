@@ -1,5 +1,6 @@
 package com.example.notifications
 
+import android.app.PendingIntent
 import android.graphics.Bitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +16,7 @@ data class LockNotificationItem(
     val isClearable: Boolean,
     val appIcon: Bitmap? = null,
     val hasSensitiveContent: Boolean = false,
+    val contentIntent: PendingIntent? = null,
 ) {
     fun displayTitle(hideSensitive: Boolean): String {
         return if (hideSensitive) appName else title.ifBlank { appName }

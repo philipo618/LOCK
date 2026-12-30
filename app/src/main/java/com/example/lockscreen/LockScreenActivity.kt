@@ -1,6 +1,7 @@
 package com.example.lockscreen
 
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -27,21 +28,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.PDDepthApplication
 import com.example.data.model.DepthConfig
 import com.example.data.model.DepthProcessingState
+import com.example.notifications.LockNotificationItem
 import com.example.notifications.NotificationRepository
 import com.example.system.LockScreenPermissions
 import com.example.system.rememberBatteryStatus
+import com.example.system.rememberCarrierStatus
 import com.example.ui.theme.PDDepthTheme
-import kotlinx.coroutines.flow.first
 
 /**
- * Full-screen Custom Lock Screen Activity shown when the device wakes (or via Test Lock Screen).
+ * Full-screen 3D Depth Custom Lock Screen Activity.
  *
- * Security model:
- * - Uses official Android APIs: [setShowWhenLocked] & [setTurnScreenOn] (API 27+) with
- *   FLAG_SHOW_WHEN_LOCKED / FLAG_TURN_SCREEN_ON fallback on API 24-26.
+ * Wake priority & stability on Samsung Galaxy S9+ (Android 10):
+ * - Pre-staged silently on ACTION_SCREEN_OFF (`EXTRA_PRE_STAGE = true`, turnScreenOn = false)
+ *   so the 3D Depth interface is ALREADY displayed on Frame 1 when the user presses Power.
+ * - Reads immediately from [LockScreenSessionCache] for zero loading flash.
  * - NEVER replaces, fakes, or bypasses secure Android/Samsung Keyguard (PIN/pattern/password/fingerprint).
- * - On swipe-up unlock, delegates directly to [KeyguardManager.requestDismissKeyguard] so Android/Samsung
- *   handles actual device authentication when required.
+ * - Tapping a notification card safely delegates to [KeyguardManager.requestDismissKeyguard] when
+ *   locked and fires the real notification [PendingIntent] after authentication succeeds.
  */
 class LockScreenActivity : ComponentActivity() {
 
@@ -59,14 +62,16 @@ class LockScreenActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isTestMode = intent?.getBooleanExtra(EXTRA_TEST_MODE, false) ?: false
+        val isPreStage = intent?.getBooleanExtra(EXTRA_PRE_STAGE, false) ?: false
 
-        applyLockScreenWindowFlags()
+        applyLockScreenWindowFlags(turnScreenOn = !isPreStage)
         enableEdgeToEdge()
         hideSystemNavigationChrome()
         registerFinishReceiver()
 
         val app = application as PDDepthApplication
         val container = app.container
+        val cache = container.lockScreenCache
 
         setContent {
             val config by container.preferencesRepository.configFlow
@@ -77,10 +82,12 @@ class LockScreenActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = null)
             val notifications by NotificationRepository.notifications.collectAsStateWithLifecycle()
             val batteryStatus = rememberBatteryStatus()
+            val carrierStatus = rememberCarrierStatus()
 
-            var baseBitmap by remember { mutableStateOf<Bitmap?>(null) }
-            var fgBitmap by remember { mutableStateOf<Bitmap?>(null) }
-            var autoClockDark by remember { mutableStateOf(false) }
+            // Seed immediately from in-memory session cache so Frame 1 shows the real 3D Depth scene!
+            var baseBitmap by remember { mutableStateOf<Bitmap?>(cache.baseBitmap) }
+            var fgBitmap by remember { mutableStateOf<Bitmap?>(cache.foregroundBitmap) }
+            var autoClockDark by remember { mutableStateOf(cache.autoClockDark) }
 
             val activeWp = remember(wallpapers, config.selectedWallpaperId) {
                 wallpapers.find { it.id == config.selectedWallpaperId } ?: wallpapers.firstOrNull()
@@ -96,6 +103,14 @@ class LockScreenActivity : ComponentActivity() {
                 config.maxProcessingSizePx,
             ) {
                 val wp = activeWp ?: return@LaunchedEffect
+                if (cache.wallpaperId == wp.id && cache.baseBitmap != null) {
+                    baseBitmap = cache.baseBitmap
+                    autoClockDark = cache.autoClockDark
+                    fgBitmap = if (config.depthEffectEnabled) cache.foregroundBitmap else null
+                    if (config.depthEffectEnabled && cache.foregroundBitmap != null) {
+                        return@LaunchedEffect
+                    }
+                }
                 val loadedBase = container.depthSegmentationEngine.loadWallpaperBitmap(
                     wp,
                     config.maxProcessingSizePx,
@@ -116,23 +131,29 @@ class LockScreenActivity : ComponentActivity() {
                     when (result) {
                         is DepthProcessingState.Ready -> {
                             autoClockDark = result.autoClockDark
-                            fgBitmap = container.depthSegmentationEngine.loadForegroundBitmap(result.foregroundMaskPath)
+                            val loadedFg = container.depthSegmentationEngine.loadForegroundBitmap(result.foregroundMaskPath)
+                            fgBitmap = loadedFg
+                            cache.update(wp.id, loadedBase, loadedFg, result.autoClockDark)
                         }
                         is DepthProcessingState.Fallback -> {
                             autoClockDark = result.autoClockDark
                             fgBitmap = null
+                            cache.update(wp.id, loadedBase, null, result.autoClockDark)
                         }
-                        else -> fgBitmap = null
+                        else -> {
+                            fgBitmap = null
+                            cache.update(wp.id, loadedBase, null, false)
+                        }
                     }
                 } else {
                     fgBitmap = null
+                    cache.update(wp.id, loadedBase, null, autoClockDark)
                 }
             }
 
             val notifGranted = remember { LockScreenPermissions.isNotificationAccessGranted(this) }
             val keyguardSecure = remember { LockScreenPermissions.isKeyguardSecure(this) }
 
-            // In test mode back closes cleanly; in real lock screen user swipes up to hand off to Keyguard.
             BackHandler {
                 if (isTestMode) finishSilently()
             }
@@ -148,12 +169,14 @@ class LockScreenActivity : ComponentActivity() {
                     autoClockDark = autoClockDark,
                     weather = weather,
                     batteryStatus = batteryStatus,
+                    carrierStatus = carrierStatus,
                     notifications = notifications,
                     notificationAccessGranted = notifGranted,
                     isKeyguardSecure = keyguardSecure,
                     isTestMode = isTestMode,
                     onDismissNotification = { key -> NotificationRepository.dismissNotification(key) },
-                    onUnlockRequested = { handleUnlockRequest() },
+                    onOpenNotification = { item -> handleOpenNotification(item) },
+                    onUnlockRequested = { handleUnlockRequest(afterUnlock = null) },
                     onStatusMessage = { msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() },
                 )
             }
@@ -162,7 +185,10 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         isTestMode = intent.getBooleanExtra(EXTRA_TEST_MODE, isTestMode)
+        val isPreStage = intent.getBooleanExtra(EXTRA_PRE_STAGE, false)
+        applyLockScreenWindowFlags(turnScreenOn = !isPreStage)
     }
 
     override fun onResume() {
@@ -178,16 +204,19 @@ class LockScreenActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun applyLockScreenWindowFlags() {
+    private fun applyLockScreenWindowFlags(turnScreenOn: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
-            setTurnScreenOn(true)
+            setTurnScreenOn(turnScreenOn)
         } else {
             @Suppress("DEPRECATION")
-            window.addFlags(
+            val flags = if (turnScreenOn) {
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                     WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
+            } else {
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+            }
+            window.addFlags(flags)
         }
     }
 
@@ -198,6 +227,7 @@ class LockScreenActivity : ComponentActivity() {
     }
 
     private fun registerFinishReceiver() {
+        if (dismissReceiverRegistered) return
         val filter = IntentFilter(ACTION_FINISH_LOCK_SCREEN)
         runCatching {
             ContextCompat.registerReceiver(
@@ -210,7 +240,29 @@ class LockScreenActivity : ComponentActivity() {
         }
     }
 
-    private fun handleUnlockRequest() {
+    private fun handleOpenNotification(item: LockNotificationItem) {
+        val openAction = {
+            val sent = runCatching {
+                item.contentIntent?.send()
+                item.contentIntent != null
+            }.getOrDefault(false)
+            if (!sent) {
+                val launch = packageManager.getLaunchIntentForPackage(item.packageName)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { startActivity(launch) }
+                }
+            }
+        }
+        if (isTestMode) {
+            openAction()
+            finishSilently()
+            return
+        }
+        handleUnlockRequest(afterUnlock = openAction)
+    }
+
+    private fun handleUnlockRequest(afterUnlock: (() -> Unit)?) {
         if (isTestMode) {
             Toast.makeText(this, "Test Lock Screen closed", Toast.LENGTH_SHORT).show()
             finishSilently()
@@ -223,6 +275,7 @@ class LockScreenActivity : ComponentActivity() {
                 this,
                 object : KeyguardManager.KeyguardDismissCallback() {
                     override fun onDismissSucceeded() {
+                        afterUnlock?.invoke()
                         finishSilently()
                     }
 
@@ -238,8 +291,10 @@ class LockScreenActivity : ComponentActivity() {
         } else if (km != null && km.isKeyguardLocked) {
             @Suppress("DEPRECATION")
             window.addFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD)
+            afterUnlock?.invoke()
             finishSilently()
         } else {
+            afterUnlock?.invoke()
             finishSilently()
         }
     }
@@ -256,16 +311,23 @@ class LockScreenActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_TEST_MODE = "extra_test_mode"
+        const val EXTRA_PRE_STAGE = "extra_pre_stage"
         const val ACTION_FINISH_LOCK_SCREEN = "com.example.lockscreen.ACTION_FINISH"
 
-        fun createIntent(context: Context, isTestMode: Boolean): Intent {
+        fun createIntent(
+            context: Context,
+            isTestMode: Boolean,
+            preStage: Boolean = false,
+        ): Intent {
             return Intent(context, LockScreenActivity::class.java).apply {
                 putExtra(EXTRA_TEST_MODE, isTestMode)
+                putExtra(EXTRA_PRE_STAGE, preStage)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                 )
             }
         }
