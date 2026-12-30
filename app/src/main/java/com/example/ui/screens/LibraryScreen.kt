@@ -144,11 +144,11 @@ fun LibraryScreen(
     if (showCreateChooser) {
         AlertDialog(
             onDismissRequest = { showCreateChooser = false },
-            title = { Text("Create New Wallpaper") },
+            title = { Text("Add Lock Screen Photo") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Choose a portrait photo from your gallery or capture a new shot with your camera.",
+                        "Choose a portrait photo from your gallery or capture a new shot for the lock screen depth effect.",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -198,7 +198,7 @@ fun LibraryScreen(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     singleLine = true,
-                    placeholder = { Text("Search wallpapers…") },
+                    placeholder = { Text("Search backgrounds…") },
                     trailingIcon = {
                         IconButton(onClick = {
                             searchQuery = ""
@@ -212,14 +212,14 @@ fun LibraryScreen(
                 )
             } else {
                 Text(
-                    text = "My Wallpapers",
+                    text = "Backgrounds",
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                     color = cs.onBackground,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { searchOpen = true }, modifier = Modifier.testTag("library_search_button")) {
-                    Icon(Icons.Rounded.Search, contentDescription = "Search wallpapers")
+                    Icon(Icons.Rounded.Search, contentDescription = "Search backgrounds")
                 }
             }
             Box {
@@ -313,13 +313,13 @@ fun LibraryScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = if (activeFilter == GalleryFilter.FAVORITES) "No favorites yet" else "No matching wallpapers",
+                                text = if (activeFilter == GalleryFilter.FAVORITES) "No favorites yet" else "No matching backgrounds",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = cs.onSurface,
                             )
                             Text(
-                                text = if (activeFilter == GalleryFilter.FAVORITES) "Tap the heart icon on any wallpaper to save it here."
-                                else "Try a different filter or import your own photo.",
+                                text = if (activeFilter == GalleryFilter.FAVORITES) "Tap the heart icon on any background to save it here."
+                                else "Try a different filter or add your own photo.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                             )
@@ -351,7 +351,7 @@ fun LibraryScreen(
                 item {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Saved Creations (${filteredProjects.size})",
+                        text = "Saved Lock Styles (${filteredProjects.size})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = cs.onBackground,
@@ -388,7 +388,7 @@ fun LibraryScreen(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Create New", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text("Add Photo", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
         }
     }

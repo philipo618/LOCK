@@ -24,15 +24,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ViewInAr
-import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -60,6 +60,7 @@ import com.example.data.model.DepthProcessingState
 import com.example.data.model.DepthProject
 import com.example.data.model.WallpaperItem
 import com.example.ui.components.DepthSceneCanvas
+import com.example.ui.theme.EmeraldStatus
 import com.example.ui.theme.OutfitFont
 import com.example.ui.theme.PdCrimson
 import com.example.ui.viewmodel.MainUiState
@@ -68,6 +69,8 @@ import java.io.File
 @Composable
 fun HomeScreen(
     uiState: MainUiState,
+    onOpenActivation: () -> Unit,
+    onTestLockScreen: () -> Unit,
     onOpenCreate: () -> Unit,
     onOpenEffects: () -> Unit,
     onOpenSceneEffect: () -> Unit,
@@ -86,13 +89,18 @@ fun HomeScreen(
         is DepthProcessingState.Fallback -> ds.autoClockDark
         else -> false
     }
+    val statusColor = when {
+        uiState.lockScreenStatus.screenWakeReady -> EmeraldStatus
+        uiState.config.lockScreenEnabled -> Color(0xFFF59E0B)
+        else -> Color.White.copy(alpha = 0.72f)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = modifier.fillMaxSize(),
     ) {
-        // ── Brand Header: Red PD + App Name + Settings Icon ────────────────────
+        // Brand Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -129,7 +137,7 @@ fun HomeScreen(
             }
         }
 
-        // ── Featured Hero Depth Preview Banner ─────────────────────────────────
+        // Hero Live Custom Lock Screen Preview
         item {
             Box(
                 modifier = Modifier
@@ -153,6 +161,32 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
+                // Live Lock Screen Status Pill
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.56f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                        .clickable(onClick = onOpenActivation)
+                        .testTag("home_status_pill"),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(statusColor))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = uiState.lockScreenStatus.overallStatusLabel,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
                 val proc = uiState.depthState as? DepthProcessingState.Processing
                 if (proc != null) {
                     LinearProgressIndicator(
@@ -166,7 +200,6 @@ fun HomeScreen(
                     )
                 }
 
-                // Bottom clean editorial overlay matching reference Panel 1
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -189,7 +222,7 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                             Text(
-                                text = "Create Stunning\nDepth Wallpapers",
+                                text = "Custom Depth\nLock Screen",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -197,14 +230,14 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Bring your photos to life with real depth effect.",
+                                text = "Real depth clock, notifications & secure wake handoff.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.80f),
                             )
                         }
 
                         Button(
-                            onClick = onOpenCreate,
+                            onClick = if (uiState.lockScreenStatus.screenWakeReady) onTestLockScreen else onOpenActivation,
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = cs.primary,
@@ -213,12 +246,16 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .height(48.dp)
-                                .testTag("home_create_button"),
+                                .testTag("home_primary_cta"),
                         ) {
-                            Text("Create Now", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text(
+                                text = if (uiState.lockScreenStatus.screenWakeReady) "Test" else "Activate",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                            )
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
-                                Icons.AutoMirrored.Rounded.ArrowForward,
+                                imageVector = if (uiState.lockScreenStatus.screenWakeReady) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Rounded.ArrowForward,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -228,17 +265,26 @@ fun HomeScreen(
             }
         }
 
-        // ── 4 Quick Action Tiles Row ───────────────────────────────────────────
+        // 4 Quick Action Tiles
         item {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 QuickActionTile(
+                    icon = Icons.Rounded.Lock,
+                    label = "Activation",
+                    iconTint = if (uiState.lockScreenStatus.screenWakeReady) EmeraldStatus else Color(0xFF38BDF8),
+                    iconBg = (if (uiState.lockScreenStatus.screenWakeReady) EmeraldStatus else Color(0xFF38BDF8)).copy(alpha = 0.16f),
+                    onClick = onOpenActivation,
+                    testTag = "home_quick_activation",
+                    modifier = Modifier.weight(1f),
+                )
+                QuickActionTile(
                     icon = Icons.Rounded.PhotoLibrary,
-                    label = "My\nWallpapers",
-                    iconTint = Color(0xFF38BDF8),
-                    iconBg = Color(0xFF38BDF8).copy(alpha = 0.16f),
+                    label = "Backgrounds",
+                    iconTint = Color(0xFFFACC15),
+                    iconBg = Color(0xFFFACC15).copy(alpha = 0.16f),
                     onClick = onOpenLibrary,
                     testTag = "home_quick_library",
                     modifier = Modifier.weight(1f),
@@ -246,8 +292,8 @@ fun HomeScreen(
                 QuickActionTile(
                     icon = Icons.Rounded.Star,
                     label = "Effects",
-                    iconTint = Color(0xFFFACC15),
-                    iconBg = Color(0xFFFACC15).copy(alpha = 0.16f),
+                    iconTint = Color(0xFFF472B6),
+                    iconBg = Color(0xFFF472B6).copy(alpha = 0.16f),
                     onClick = onOpenEffects,
                     testTag = "home_scene_button",
                     modifier = Modifier.weight(1f),
@@ -255,25 +301,16 @@ fun HomeScreen(
                 QuickActionTile(
                     icon = Icons.Rounded.Palette,
                     label = "Themes",
-                    iconTint = Color(0xFFF472B6),
-                    iconBg = Color(0xFFF472B6).copy(alpha = 0.16f),
-                    onClick = onOpenThemes,
-                    testTag = "home_quick_themes",
-                    modifier = Modifier.weight(1f),
-                )
-                QuickActionTile(
-                    icon = Icons.Rounded.Settings,
-                    label = "Settings",
                     iconTint = Color(0xFF94A3B8),
                     iconBg = Color(0xFF94A3B8).copy(alpha = 0.16f),
-                    onClick = onOpenSettings,
-                    testTag = "home_quick_settings",
+                    onClick = onOpenThemes,
+                    testTag = "home_quick_themes",
                     modifier = Modifier.weight(1f),
                 )
             }
         }
 
-        // ── Popular Features Section ───────────────────────────────────────────
+        // Features Section
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -281,7 +318,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Popular Features",
+                    text = "Lock Screen Features",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = cs.onBackground,
@@ -309,17 +346,24 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PopularFeatureRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    iconColor = EmeraldStatus,
+                    title = "Test Lock Screen",
+                    subtitle = "Preview swipe unlock, notifications & battery live",
+                    onClick = onTestLockScreen,
+                )
+                PopularFeatureRow(
                     icon = Icons.Rounded.Layers,
                     iconColor = Color(0xFF2185FF),
-                    title = "Depth Effect",
-                    subtitle = "Place clock naturally behind isolated subject",
+                    title = "Depth Effect Clock",
+                    subtitle = "Position clock naturally behind isolated subject",
                     onClick = onOpenCreate,
                 )
                 PopularFeatureRow(
                     icon = Icons.Rounded.ViewInAr,
                     iconColor = Color(0xFF16A34A),
                     title = "3D Scene Effect",
-                    subtitle = "Subtle parallax tilt & layered motion",
+                    subtitle = "Subtle parallax tilt inside the lock screen",
                     onClick = onOpenSceneEffect,
                 )
                 PopularFeatureRow(
@@ -332,7 +376,7 @@ fun HomeScreen(
             }
         }
 
-        // ── Quick Inspiration Strip ────────────────────────────────────────────
+        // Lock Screen Backgrounds Strip
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -340,13 +384,13 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Studio Collection",
+                    text = "Lock Screen Backgrounds",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = cs.onBackground,
                 )
                 Text(
-                    text = "Gallery",
+                    text = "View all",
                     style = MaterialTheme.typography.labelLarge,
                     color = cs.primary,
                     modifier = Modifier
@@ -408,11 +452,11 @@ fun HomeScreen(
             }
         }
 
-        // ── Recent Saved Creations (if any) ────────────────────────────────────
+        // Saved Lock Style Presets
         if (uiState.projects.isNotEmpty()) {
             item {
                 Text(
-                    text = "Recent Creations",
+                    text = "Saved Lock Styles",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = cs.onBackground,
@@ -444,7 +488,7 @@ fun HomeScreen(
                                         )
                                     } else {
                                         Icon(
-                                            Icons.Rounded.Wallpaper,
+                                            Icons.Rounded.Lock,
                                             contentDescription = null,
                                             tint = cs.onSurfaceVariant,
                                             modifier = Modifier.align(Alignment.Center),

@@ -130,7 +130,7 @@ fun SceneEffectScreen(
 
             item {
                 Text(
-                    text = "Add life to your wallpaper with\nreal 3D scene effect.",
+                    text = "Add life to your lock screen with\nreal 3D scene effect.",
                     style = MaterialTheme.typography.titleMedium,
                     color = cs.onBackground,
                     textAlign = TextAlign.Center,

@@ -21,7 +21,6 @@ import com.example.data.model.ClockStylePreset
 import com.example.data.model.DateFormatOption
 import com.example.data.model.DepthConfig
 import com.example.data.model.DepthProject
-import com.example.data.model.ExportQuality
 import com.example.data.model.SceneEffectMode
 import com.example.data.model.SegmentationMode
 import com.example.data.model.WeatherSnapshot
@@ -104,8 +103,13 @@ class DepthPreferencesRepository(private val context: Context) {
         val RESPECT_REDUCED_MOTION = booleanPreferencesKey("respect_reduced_motion")
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
-        val EXPORT_QUALITY = stringPreferencesKey("export_quality")
         val PROJECTS_JSON = stringPreferencesKey("depth_projects_json")
+        val LOCK_SCREEN_ENABLED = booleanPreferencesKey("custom_lock_screen_enabled")
+        val WAKE_ON_SCREEN_ON = booleanPreferencesKey("wake_on_screen_on")
+        val SHOW_BATTERY_ON_LOCK = booleanPreferencesKey("show_battery_on_lock")
+        val SHOW_NOTIFICATIONS_ON_LOCK = booleanPreferencesKey("show_notifications_on_lock")
+        val HIDE_SENSITIVE_NOTIFS = booleanPreferencesKey("hide_sensitive_notifications")
+        val SHOW_SWIPE_UNLOCK_HINT = booleanPreferencesKey("show_swipe_unlock_hint")
         val SHOW_LOCK_SHORTCUTS = booleanPreferencesKey("show_lock_screen_shortcuts")
         val FAVORITE_WALLPAPERS = stringSetPreferencesKey("favorite_wallpaper_ids")
 
@@ -233,10 +237,16 @@ class DepthPreferencesRepository(private val context: Context) {
             prefs[Keys.RESPECT_REDUCED_MOTION] = updated.respectReducedMotion
             prefs[Keys.THEME_PALETTE] = updated.themePalette.name
             prefs[Keys.APPEARANCE_MODE] = updated.appearanceMode.name
-            prefs[Keys.EXPORT_QUALITY] = updated.exportQuality.name
             prefs[Keys.MAX_PROCESSING_SIZE] = updated.maxProcessingSizePx.coerceIn(720, 1440)
+            prefs[Keys.LOCK_SCREEN_ENABLED] = updated.lockScreenEnabled
+            prefs[Keys.WAKE_ON_SCREEN_ON] = updated.wakeOnScreenOn
+            prefs[Keys.SHOW_BATTERY_ON_LOCK] = updated.showBatteryOnLock
+            prefs[Keys.SHOW_NOTIFICATIONS_ON_LOCK] = updated.showNotificationsOnLock
+            prefs[Keys.HIDE_SENSITIVE_NOTIFS] = updated.hideSensitiveNotifications
+            prefs[Keys.SHOW_SWIPE_UNLOCK_HINT] = updated.showSwipeUnlockHint
             prefs[Keys.SHOW_LOCK_SHORTCUTS] = updated.showLockScreenShortcuts
             prefs[Keys.FAVORITE_WALLPAPERS] = updated.favoriteWallpaperIds
+            prefs.remove(stringPreferencesKey("export_quality"))
 
             // Gently remove deprecated lock-screen preference entries on update
             for (k in Keys.OBSOLETE_KEYS) {
@@ -325,11 +335,16 @@ class DepthPreferencesRepository(private val context: Context) {
             sceneIntensity = prefs[Keys.SCENE_INTENSITY] ?: 0.6f,
             sceneTiltEnabled = prefs[Keys.SCENE_TILT] ?: true,
             respectReducedMotion = prefs[Keys.RESPECT_REDUCED_MOTION] ?: true,
+            lockScreenEnabled = prefs[Keys.LOCK_SCREEN_ENABLED] ?: false,
+            wakeOnScreenOn = prefs[Keys.WAKE_ON_SCREEN_ON] ?: true,
+            showBatteryOnLock = prefs[Keys.SHOW_BATTERY_ON_LOCK] ?: true,
+            showNotificationsOnLock = prefs[Keys.SHOW_NOTIFICATIONS_ON_LOCK] ?: true,
+            hideSensitiveNotifications = prefs[Keys.HIDE_SENSITIVE_NOTIFS] ?: false,
+            showSwipeUnlockHint = prefs[Keys.SHOW_SWIPE_UNLOCK_HINT] ?: true,
             showLockScreenShortcuts = prefs[Keys.SHOW_LOCK_SHORTCUTS] ?: true,
             favoriteWallpaperIds = prefs[Keys.FAVORITE_WALLPAPERS] ?: emptySet(),
             themePalette = migratedPalette,
             appearanceMode = safeEnum(prefs[Keys.APPEARANCE_MODE], AppearanceMode.DARK),
-            exportQuality = safeEnum(prefs[Keys.EXPORT_QUALITY], ExportQuality.HIGH),
             maxProcessingSizePx = prefs[Keys.MAX_PROCESSING_SIZE] ?: 1080,
         )
     }

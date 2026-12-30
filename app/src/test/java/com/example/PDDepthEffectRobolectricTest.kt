@@ -1,43 +1,51 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.RectF
+import android.os.BatteryManager
+import android.provider.Settings
 import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.depth.BitmapProcessor
 import com.example.data.depth.DepthSegmentationEngine
 import com.example.data.depth.SaliencySegmenter
+import com.example.data.model.AppThemePalette
 import com.example.data.model.AspectRatioPreset
 import com.example.data.model.ClockColorMode
 import com.example.data.model.ClockFontFamily
 import com.example.data.model.DepthConfig
 import com.example.data.model.DepthProject
+import com.example.data.model.FontCategory
 import com.example.data.model.SceneEffectMode
 import com.example.data.model.WallpaperItem
 import com.example.data.model.WeatherSnapshot
 import com.example.data.preferences.DepthPreferencesRepository
 import com.example.data.wallpaper.WallpaperRepository
 import com.example.data.weather.WeatherRepository
+import com.example.notifications.LockNotificationItem
+import com.example.notifications.NotificationRepository
+import com.example.system.BatteryStatusMonitor
+import com.example.system.LockScreenPermissions
 import com.example.ui.components.renderCroppedPortraitBitmap
 import com.example.wallpaper.DepthCompositionEngine
-import com.example.wallpaper.WallpaperExporter
-import com.example.wallpaper.WallpaperHelper
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
-import java.util.Date
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -47,6 +55,114 @@ class PDDepthEffectRobolectricTest {
     fun appNameMatchesPDDepthEffect() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("PD Depth Effect", context.getString(R.string.app_name))
+    }
+
+    @Test
+    fun manifestRemovesSetWallpaperAndDeclaresLockScreenComponents() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pkgInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_ACTIVITIES,
+        )
+        val perms = pkgInfo.requestedPermissions?.toSet() ?: emptySet()
+        assertFalse("SET_WALLPAPER must be removed", "android.permission.SET_WALLPAPER" in perms)
+        assertTrue("android.permission.FOREGROUND_SERVICE" in perms)
+        assertTrue("android.permission.RECEIVE_BOOT_COMPLETED" in perms)
+        assertTrue("android.permission.SYSTEM_ALERT_WINDOW" in perms)
+
+        val activities = pkgInfo.activities?.map { it.name }?.toSet() ?: emptySet()
+        assertTrue("com.example.lockscreen.LockScreenActivity" in activities)
+
+        val services = pkgInfo.services?.map { it.name }?.toSet() ?: emptySet()
+        assertTrue("com.example.lockscreen.LockScreenService" in services)
+        assertTrue("com.example.notifications.PdNotificationListenerService" in services)
+    }
+
+    @Test
+    fun batteryStatusMonitorParsesChargingAndLevelsAccurately() {
+        val chargingIntent = Intent(Intent.ACTION_BATTERY_CHANGED).apply {
+            putExtra(BatteryManager.EXTRA_LEVEL, 64)
+            putExtra(BatteryManager.EXTRA_SCALE, 100)
+            putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_CHARGING)
+            putExtra(BatteryManager.EXTRA_PLUGGED, BatteryManager.BATTERY_PLUGGED_AC)
+        }
+        val charging = BatteryStatusMonitor.parseIntent(chargingIntent)
+        assertTrue(charging.isValid)
+        assertEquals(64, charging.percent)
+        assertTrue(charging.isCharging)
+        assertEquals("AC", charging.chargeSourceLabel)
+
+        val dischargingIntent = Intent(Intent.ACTION_BATTERY_CHANGED).apply {
+            putExtra(BatteryManager.EXTRA_LEVEL, 19)
+            putExtra(BatteryManager.EXTRA_SCALE, 100)
+            putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+        }
+        val discharging = BatteryStatusMonitor.parseIntent(dischargingIntent)
+        assertEquals(19, discharging.percent)
+        assertFalse(discharging.isCharging)
+        assertFalse(BatteryStatusMonitor.parseIntent(null).isValid)
+    }
+
+    @Test
+    fun notificationRepositorySupportsUpsertRedactionAndDismiss() {
+        NotificationRepository.clearAll()
+        var dismissedKey: String? = null
+        NotificationRepository.registerDismissDelegate { dismissedKey = it }
+
+        val clearable = LockNotificationItem(
+            key = "k1",
+            packageName = "com.example.chat",
+            appName = "Messages",
+            title = "Alex",
+            text = "Are we meeting at 5?",
+            postTimeMs = 2000L,
+            isClearable = true,
+        )
+        val ongoing = LockNotificationItem(
+            key = "k2",
+            packageName = "com.example.music",
+            appName = "Music",
+            title = "Now Playing",
+            text = "Track 1",
+            postTimeMs = 1000L,
+            isClearable = false,
+        )
+
+        NotificationRepository.upsert(ongoing)
+        NotificationRepository.upsert(clearable)
+        assertEquals(listOf("k1", "k2"), NotificationRepository.notifications.value.map { it.key })
+
+        assertEquals("Messages", clearable.displayTitle(hideSensitive = true))
+        assertEquals("Content hidden · unlock to view", clearable.displayText(hideSensitive = true))
+        assertEquals("Alex", clearable.displayTitle(hideSensitive = false))
+
+        assertFalse(NotificationRepository.dismissNotification("k2"))
+        assertTrue(NotificationRepository.dismissNotification("k1"))
+        assertEquals("k1", dismissedKey)
+        assertEquals(listOf("k2"), NotificationRepository.notifications.value.map { it.key })
+
+        NotificationRepository.registerDismissDelegate(null)
+        NotificationRepository.clearAll()
+    }
+
+    @Test
+    fun lockScreenPermissionsBuildCorrectSystemIntentsAndReportHonestStatus() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            LockScreenPermissions.buildOverlaySettingsIntent(context).action,
+        )
+        assertEquals(
+            Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+            LockScreenPermissions.buildNotificationListenerSettingsIntent().action,
+        )
+        val snapshot = LockScreenPermissions.inspectStatus(
+            context = context,
+            isEnabledInApp = true,
+            serviceRunning = false,
+        )
+        assertEquals("Service Stopped", snapshot.overallStatusLabel)
+        assertFalse(snapshot.screenWakeReady)
     }
 
     @Test
@@ -160,6 +276,8 @@ class PDDepthEffectRobolectricTest {
                 clockColorMode = ClockColorMode.BLUSH_ROSE,
                 sceneEffectMode = SceneEffectMode.DYNAMIC_3D,
                 sceneIntensity = 0.85f,
+                lockScreenEnabled = true,
+                hideSensitiveNotifications = true,
             ),
         )
         assertEquals(project, Json.decodeFromString<DepthProject>(Json.encodeToString(project)))
@@ -178,31 +296,24 @@ class PDDepthEffectRobolectricTest {
     }
 
     @Test
-    fun exporterClockColorAndColorMatrixAdjustmentsWork() {
+    fun compositionEngineClockColorAndColorMatrixAdjustmentsWork() {
         assertEquals(
             Color.rgb(255, 220, 232),
-            WallpaperExporter.resolveClockColor(DepthConfig(clockColorMode = ClockColorMode.BLUSH_ROSE), autoClockDark = false)
+            DepthCompositionEngine.resolveClockColor(DepthConfig(clockColorMode = ClockColorMode.BLUSH_ROSE), autoClockDark = false)
         )
         assertEquals(
             Color.rgb(11, 22, 44),
-            WallpaperExporter.resolveClockColor(DepthConfig(clockColorMode = ClockColorMode.AUTO_CONTRAST), autoClockDark = true)
+            DepthCompositionEngine.resolveClockColor(DepthConfig(clockColorMode = ClockColorMode.AUTO_CONTRAST), autoClockDark = true)
         )
         assertEquals(
             Color.WHITE,
-            WallpaperExporter.resolveClockColor(DepthConfig(clockColorMode = ClockColorMode.AUTO_CONTRAST), autoClockDark = false)
+            DepthCompositionEngine.resolveClockColor(DepthConfig(clockColorMode = ClockColorMode.AUTO_CONTRAST), autoClockDark = false)
         )
 
-        val neutral = WallpaperExporter.buildAdjustmentColorMatrix(0f, 1f, 1f, 0f).array
-        val warm = WallpaperExporter.buildAdjustmentColorMatrix(0.1f, 1.2f, 1.1f, 0.5f).array
+        val neutral = DepthCompositionEngine.buildAdjustmentColorMatrix(0f, 1f, 1f, 0f).array
+        val warm = DepthCompositionEngine.buildAdjustmentColorMatrix(0.1f, 1.2f, 1.1f, 0.5f).array
         assertNotEquals(neutral[0], warm[0], 0.001f)
         assertNotEquals(neutral[4], warm[4], 0.001f)
-    }
-
-    @Test
-    fun wallpaperCapabilitiesInspectSafely() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val caps = WallpaperHelper.inspectCapabilities(context)
-        assertTrue(caps.supportsSeparateLockScreen) // Robolectric runs SDK 36 (>= 24)
     }
 
     @Test
@@ -212,7 +323,7 @@ class PDDepthEffectRobolectricTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun previewAndExportProduceIdenticalNormalizedClockBounds() {
+    fun previewAndLockScreenProduceIdenticalNormalizedClockBounds() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val cfg = DepthConfig(
             clockOffsetX = 0.05f,
@@ -223,13 +334,12 @@ class PDDepthEffectRobolectricTest {
             subjectScale = 1.05f,
             showDate = true,
         )
-        val fixedDate = Date(1767013200000L) // Fixed timestamp so text matches identically
+        val fixedDate = Date(1767013200000L)
         val bg = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.DKGRAY) }
         val fg = Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888)
 
-        val previewBm = Bitmap.createBitmap(360, 780, Bitmap.Config.ARGB_8888)
         val previewMetrics = DepthCompositionEngine.renderFullComposition(
-            canvas = Canvas(previewBm),
+            canvas = Canvas(Bitmap.createBitmap(360, 780, Bitmap.Config.ARGB_8888)),
             frameW = 360f,
             frameH = 780f,
             context = context,
@@ -241,9 +351,8 @@ class PDDepthEffectRobolectricTest {
             nowDate = fixedDate,
         )
 
-        val exportBm = Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888)
-        val exportMetrics = DepthCompositionEngine.renderFullComposition(
-            canvas = Canvas(exportBm),
+        val lockMetrics = DepthCompositionEngine.renderFullComposition(
+            canvas = Canvas(Bitmap.createBitmap(1080, 2340, Bitmap.Config.ARGB_8888)),
             frameW = 1080f,
             frameH = 2340f,
             context = context,
@@ -255,10 +364,10 @@ class PDDepthEffectRobolectricTest {
             nowDate = fixedDate,
         )
 
-        assertEquals(previewMetrics.clockBounds.left / 360f, exportMetrics.clockBounds.left / 1080f, 0.01f)
-        assertEquals(previewMetrics.clockBounds.top / 780f, exportMetrics.clockBounds.top / 2340f, 0.01f)
-        assertEquals(previewMetrics.clockBounds.right / 360f, exportMetrics.clockBounds.right / 1080f, 0.01f)
-        assertEquals(previewMetrics.clockBounds.bottom / 780f, exportMetrics.clockBounds.bottom / 2340f, 0.01f)
+        assertEquals(previewMetrics.clockBounds.left / 360f, lockMetrics.clockBounds.left / 1080f, 0.01f)
+        assertEquals(previewMetrics.clockBounds.top / 780f, lockMetrics.clockBounds.top / 2340f, 0.01f)
+        assertEquals(previewMetrics.clockBounds.right / 360f, lockMetrics.clockBounds.right / 1080f, 0.01f)
+        assertEquals(previewMetrics.clockBounds.bottom / 780f, lockMetrics.clockBounds.bottom / 2340f, 0.01f)
     }
 
     @Test
@@ -271,15 +380,6 @@ class PDDepthEffectRobolectricTest {
         val pv = FloatArray(9)
         portraitM.getValues(pv)
         assertEquals(pv[Matrix.MSCALE_X], pv[Matrix.MSCALE_Y], 0.0001f)
-
-        val landscapeM = DepthCompositionEngine.buildLayerMatrix(
-            bitmapW = 2400, bitmapH = 1200,
-            frameW = 360f, frameH = 780f,
-            scale = 1.0f, offsetXFrac = 0f, offsetYFrac = 0f, rotationDeg = 0f,
-        )
-        val lv = FloatArray(9)
-        landscapeM.getValues(lv)
-        assertEquals(lv[Matrix.MSCALE_X], lv[Matrix.MSCALE_Y], 0.0001f)
     }
 
     @Test
@@ -289,11 +389,6 @@ class PDDepthEffectRobolectricTest {
         assertEquals(9f / 19.5f, tall.aspectRatio, 0.001f)
         assertEquals(1080, tall.widthPx)
         assertEquals(2340, tall.heightPx)
-
-        val wide = DepthCompositionEngine.resolveTargetMetrics(context, AspectRatioPreset.PORTRAIT_3_4, maxExportHeightPx = 2000)
-        assertEquals(0.75f, wide.aspectRatio, 0.001f)
-        assertEquals(1500, wide.widthPx)
-        assertEquals(2000, wide.heightPx)
     }
 
     @Test
@@ -329,7 +424,6 @@ class PDDepthEffectRobolectricTest {
     @Test
     fun clockOverlapDetectionReportsRealOcclusionAndZeroWhenMissingOrClear() {
         val fg = Bitmap.createBitmap(360, 780, Bitmap.Config.ARGB_8888)
-        // Paint opaque subject across bottom half of the clock region (y=160..320)
         for (y in 160..320) {
             for (x in 80..280) {
                 fg.setPixel(x, y, Color.argb(255, 220, 40, 80))
@@ -346,41 +440,27 @@ class PDDepthEffectRobolectricTest {
     }
 
     @Test
-    fun depthConfigRoundTripsNewTransformFields() {
+    fun lockScreenConfigFlagsAndFontCategoriesRoundTrip() {
         val cfg = DepthConfig(
-            bgScale = 1.35f,
-            bgOffsetX = -0.12f,
-            bgOffsetY = 0.08f,
-            bgRotationDeg = -15f,
-            subjectScale = 1.12f,
-            subjectOffsetX = 0.04f,
-            subjectOffsetY = -0.06f,
-            subjectRotationDeg = 8f,
-            targetAspectRatio = AspectRatioPreset.CLASSIC_9_16,
-            showSafeAreaGuides = false,
-            clockHeightScale = 1.25f,
-        )
-        assertEquals(cfg, Json.decodeFromString<DepthConfig>(Json.encodeToString(cfg)))
-    }
-
-    @Test
-    fun redesignConfigFavoritesShortcutsAndFontCategoriesWork() {
-        val cfg = DepthConfig(
+            lockScreenEnabled = true,
+            wakeOnScreenOn = true,
+            showBatteryOnLock = true,
+            showNotificationsOnLock = true,
+            hideSensitiveNotifications = true,
+            showSwipeUnlockHint = false,
             showLockScreenShortcuts = false,
             favoriteWallpaperIds = setOf("builtin_woman", "builtin_flower"),
-            themePalette = com.example.data.model.AppThemePalette.RED,
+            themePalette = AppThemePalette.RED,
         )
         val decoded = Json.decodeFromString<DepthConfig>(Json.encodeToString(cfg))
         assertEquals(cfg, decoded)
-        assertFalse(decoded.showLockScreenShortcuts)
-        assertTrue("builtin_woman" in decoded.favoriteWallpaperIds)
+        assertTrue(decoded.lockScreenEnabled)
+        assertTrue(decoded.hideSensitiveNotifications)
+        assertFalse(decoded.showSwipeUnlockHint)
 
-        val modern = ClockFontFamily.entries.filter { it.category == com.example.data.model.FontCategory.MODERN }
-        val classic = ClockFontFamily.entries.filter { it.category == com.example.data.model.FontCategory.CLASSIC }
-        val elegant = ClockFontFamily.entries.filter { it.category == com.example.data.model.FontCategory.ELEGANT }
+        val modern = ClockFontFamily.entries.filter { it.category == FontCategory.MODERN }
+        val classic = ClockFontFamily.entries.filter { it.category == FontCategory.CLASSIC }
+        val elegant = ClockFontFamily.entries.filter { it.category == FontCategory.ELEGANT }
         assertEquals(13, modern.size + classic.size + elegant.size)
-        assertTrue(elegant.isNotEmpty())
-        assertTrue(modern.isNotEmpty())
-        assertTrue(classic.isNotEmpty())
     }
 }

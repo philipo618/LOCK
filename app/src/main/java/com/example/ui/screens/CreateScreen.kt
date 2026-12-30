@@ -150,15 +150,15 @@ fun CreateScreen(
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
-            title = { Text("Save & Apply") },
+            title = { Text("Save Lock Style") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = projectNameInput,
                         onValueChange = { projectNameInput = it.take(28) },
                         singleLine = true,
-                        label = { Text("Creation name") },
-                        placeholder = { Text(uiState.activeWallpaper?.title ?: "My Depth Wallpaper") },
+                        label = { Text("Lock style name") },
+                        placeholder = { Text(uiState.activeWallpaper?.title ?: "My Lock Screen") },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedButton(
@@ -171,7 +171,7 @@ fun CreateScreen(
                     ) {
                         Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Full Preview & Apply Wallpaper")
+                        Text("Test Lock Screen Now")
                     }
                 }
             },
@@ -183,7 +183,7 @@ fun CreateScreen(
                 }) {
                     Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save Project")
+                    Text("Save Style")
                 }
             },
             dismissButton = {
@@ -370,7 +370,7 @@ fun CreateScreen(
                     onClick = onOpenLivePreview,
                     shape = RoundedCornerShape(50),
                     leadingIcon = { Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("Preview", fontSize = 11.sp) },
+                    label = { Text("Test Lock", fontSize = 11.sp) },
                     modifier = Modifier.testTag("create_preview_button"),
                 )
             }

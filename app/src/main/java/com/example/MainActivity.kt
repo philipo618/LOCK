@@ -1,7 +1,6 @@
 package com.example
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -60,12 +59,12 @@ import com.example.ui.screens.FontsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.LivePreviewScreen
+import com.example.ui.screens.LockScreenActivationScreen
 import com.example.ui.screens.SceneEffectScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ThemeScreen
 import com.example.ui.theme.PDDepthTheme
 import com.example.ui.viewmodel.MainViewModel
-import com.example.wallpaper.WallpaperHelper
 
 enum class AppTab(
     val labelRes: Int,
@@ -74,12 +73,13 @@ enum class AppTab(
     val testTag: String,
 ) {
     HOME(R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-    GALLERY(R.string.nav_gallery, Icons.Rounded.PhotoLibrary, Icons.Outlined.PhotoLibrary, "nav_library"),
+    BACKGROUNDS(R.string.nav_gallery, Icons.Rounded.PhotoLibrary, Icons.Outlined.PhotoLibrary, "nav_library"),
     CUSTOMIZE(R.string.nav_create, Icons.Rounded.AutoFixHigh, Icons.Outlined.AutoFixHigh, "nav_create"),
     SETTINGS(R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings"),
 }
 
 enum class AppSubScreen {
+    ACTIVATION,
     EFFECTS,
     SCENE_EFFECT,
     FONTS,
@@ -94,12 +94,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val initialActivation = intent?.getBooleanExtra(EXTRA_OPEN_ACTIVATION, false) == true
+
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val pendingCrop by viewModel.pendingCrop.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
             var activeTab by remember { mutableStateOf(AppTab.HOME) }
-            val subBackStack = remember { mutableStateListOf<AppSubScreen>() }
+            val subBackStack = remember {
+                mutableStateListOf<AppSubScreen>().apply {
+                    if (initialActivation) add(AppSubScreen.ACTIVATION)
+                }
+            }
 
             fun openSubScreen(screen: AppSubScreen) {
                 if (subBackStack.lastOrNull() != screen) {
@@ -120,12 +126,6 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 viewModel.toastEvents.collect { msg -> snackbarHostState.showSnackbar(msg) }
-            }
-            LaunchedEffect(Unit) {
-                viewModel.shareUriEvents.collect { uri -> launchShareIntent(uri) }
-            }
-            LaunchedEffect(Unit) {
-                viewModel.chooserFallbackEvents.collect { uri -> launchWallpaperChooser(uri) }
             }
 
             PDDepthTheme(
@@ -224,6 +224,17 @@ class MainActivity : ComponentActivity() {
 
                                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                                     when (activeSub) {
+                                        AppSubScreen.ACTIVATION -> LockScreenActivationScreen(
+                                            config = uiState.config,
+                                            status = uiState.lockScreenStatus,
+                                            onNavigateBack = ::popSubScreen,
+                                            onToggleLockScreenEnabled = viewModel::setLockScreenEnabled,
+                                            onUpdateConfig = { fn -> viewModel.updateConfig(false, fn) },
+                                            onRefreshStatus = viewModel::refreshLockScreenStatus,
+                                            onTestLockScreen = { viewModel.launchTestLockScreen(this@MainActivity) },
+                                            onShowMessage = viewModel::emitMessage,
+                                        )
+
                                         AppSubScreen.EFFECTS -> EffectsScreen(
                                             uiState = uiState,
                                             onNavigateBack = ::popSubScreen,
@@ -254,10 +265,12 @@ class MainActivity : ComponentActivity() {
                                         null -> when (activeTab) {
                                             AppTab.HOME -> HomeScreen(
                                                 uiState = uiState,
+                                                onOpenActivation = { openSubScreen(AppSubScreen.ACTIVATION) },
+                                                onTestLockScreen = { viewModel.launchTestLockScreen(this@MainActivity) },
                                                 onOpenCreate = { selectTab(AppTab.CUSTOMIZE) },
                                                 onOpenEffects = { openSubScreen(AppSubScreen.EFFECTS) },
                                                 onOpenSceneEffect = { openSubScreen(AppSubScreen.SCENE_EFFECT) },
-                                                onOpenLibrary = { selectTab(AppTab.GALLERY) },
+                                                onOpenLibrary = { selectTab(AppTab.BACKGROUNDS) },
                                                 onOpenThemes = { openSubScreen(AppSubScreen.THEME) },
                                                 onOpenFonts = { openSubScreen(AppSubScreen.FONTS) },
                                                 onOpenSettings = { selectTab(AppTab.SETTINGS) },
@@ -269,7 +282,7 @@ class MainActivity : ComponentActivity() {
                                                 },
                                             )
 
-                                            AppTab.GALLERY -> LibraryScreen(
+                                            AppTab.BACKGROUNDS -> LibraryScreen(
                                                 wallpapers = uiState.wallpapers,
                                                 projects = uiState.projects,
                                                 selectedWallpaperId = uiState.config.selectedWallpaperId,
@@ -292,7 +305,7 @@ class MainActivity : ComponentActivity() {
                                                 onDeleteProject = viewModel::deleteProject,
                                                 onPreviewAndApplyProject = { proj ->
                                                     viewModel.openProject(proj)
-                                                    viewModel.setLivePreviewVisible(true)
+                                                    viewModel.launchTestLockScreen(this@MainActivity)
                                                 },
                                             )
 
@@ -311,8 +324,8 @@ class MainActivity : ComponentActivity() {
                                                 onReprocessDepth = viewModel::reprocessCurrentWallpaper,
                                                 onSaveManualMask = viewModel::saveManualMask,
                                                 onResetManualMask = viewModel::resetManualMask,
-                                                onSaveProject = viewModel::saveCurrentAsProject,
-                                                onOpenLivePreview = { viewModel.setLivePreviewVisible(true) },
+                                                onSaveProject = viewModel::saveCurrentAsLockStyle,
+                                                onOpenLivePreview = { viewModel.launchTestLockScreen(this@MainActivity) },
                                                 onSearchCities = viewModel::searchWeatherCities,
                                                 onSelectCity = viewModel::selectWeatherCity,
                                                 onRefreshWeather = { viewModel.refreshWeather() },
@@ -321,8 +334,10 @@ class MainActivity : ComponentActivity() {
 
                                             AppTab.SETTINGS -> SettingsScreen(
                                                 config = uiState.config,
-                                                wallpaperCapabilities = uiState.wallpaperCapabilities,
+                                                lockScreenStatus = uiState.lockScreenStatus,
                                                 cacheSizeBytes = uiState.cacheSizeBytes,
+                                                onOpenActivation = { openSubScreen(AppSubScreen.ACTIVATION) },
+                                                onTestLockScreen = { viewModel.launchTestLockScreen(this@MainActivity) },
                                                 onOpenTheme = { openSubScreen(AppSubScreen.THEME) },
                                                 onOpenFonts = { openSubScreen(AppSubScreen.FONTS) },
                                                 onOpenCustomize = { selectTab(AppTab.CUSTOMIZE) },
@@ -345,15 +360,7 @@ class MainActivity : ComponentActivity() {
                         LivePreviewScreen(
                             uiState = uiState,
                             onClose = { viewModel.setLivePreviewVisible(false) },
-                            onApplyWallpaper = { target, includeClock ->
-                                viewModel.applyAsWallpaper(this@MainActivity, target, includeClock)
-                            },
-                            onSaveToGallery = { includeClock ->
-                                viewModel.exportAndSaveToGallery(this@MainActivity, includeClock)
-                            },
-                            onShare = { includeClock ->
-                                viewModel.shareCurrentWallpaper(this@MainActivity, includeClock)
-                            },
+                            onDismissNotification = viewModel::dismissNotification,
                             onShowMessage = viewModel::emitMessage,
                         )
                     }
@@ -362,19 +369,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchShareIntent(uri: Uri) {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "image/jpeg"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { startActivity(Intent.createChooser(intent, "Share PD Depth Effect Wallpaper")) }
-            .onFailure { viewModel.emitMessage("No app available to share image.") }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
-    private fun launchWallpaperChooser(uri: Uri) {
-        val intent = WallpaperHelper.buildSystemChooserIntent(this, uri)
-        runCatching { startActivity(intent) }
-            .onFailure { viewModel.emitMessage("System wallpaper chooser unavailable.") }
+    companion object {
+        const val EXTRA_OPEN_ACTIVATION = "extra_open_activation"
     }
 }

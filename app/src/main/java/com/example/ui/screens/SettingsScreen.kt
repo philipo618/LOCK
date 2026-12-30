@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -60,15 +62,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.model.DepthConfig
-import com.example.data.model.ExportQuality
-import com.example.data.model.WallpaperCapabilities
+import com.example.system.LockScreenStatusSnapshot
 import com.example.ui.components.PdBrandBadge
+import com.example.ui.theme.EmeraldStatus
 
 @Composable
 fun SettingsScreen(
     config: DepthConfig,
-    wallpaperCapabilities: WallpaperCapabilities,
+    lockScreenStatus: LockScreenStatusSnapshot,
     cacheSizeBytes: Long,
+    onOpenActivation: () -> Unit,
+    onTestLockScreen: () -> Unit,
     onOpenTheme: () -> Unit,
     onOpenFonts: () -> Unit,
     onOpenCustomize: () -> Unit,
@@ -87,18 +91,21 @@ fun SettingsScreen(
     if (showHelpDialog) {
         AlertDialog(
             onDismissRequest = { showHelpDialog = false },
-            title = { Text("Help & Capabilities") },
+            title = { Text("Lock Screen Help & Status") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "PD Depth Effect creates genuine layered wallpapers using on-device ML Kit segmentation and applies them via Android WallpaperManager without replacing system Keyguard security.",
+                        "PD Depth Effect displays a custom Depth Effect lock screen when your device wakes, while preserving your real Android/Samsung PIN, pattern, password, or fingerprint Keyguard.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    CapabilityLine("Wallpaper supported", wallpaperCapabilities.isSupported)
-                    CapabilityLine("Setting wallpaper allowed", wallpaperCapabilities.isSetAllowed)
-                    CapabilityLine("Separate Lock & Home screen", wallpaperCapabilities.supportsSeparateLockScreen)
+                    CapabilityLine("Lock Screen Enabled", config.lockScreenEnabled)
+                    CapabilityLine("Overlay Permission (Android 10+)", lockScreenStatus.overlayGranted)
+                    CapabilityLine("Notification Access", lockScreenStatus.notificationAccessGranted)
+                    CapabilityLine("Battery Optimization Ignored", lockScreenStatus.batteryOptimizationIgnored)
+                    CapabilityLine("Wake Listener Running", lockScreenStatus.serviceRunning)
+                    CapabilityLine("Secure System Keyguard", lockScreenStatus.isKeyguardSecure)
                     Text(
-                        "Tip: Use the Customize studio to move Background, Subject, and Clock independently with pinch-zoom or sliders. Torch & Camera buttons appear in live preview only and are never baked into exported images.",
+                        "On Samsung Galaxy S9+ (Android 10), grant Overlay permission and add PD Depth Effect to Device Care → Sleeping apps exclusions for reliable wake activation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -118,7 +125,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "On-Device Privacy: Photos are processed locally with no cloud uploads and no broad storage, location, overlay, or accessibility permissions.",
+                        "Custom Android Lock Screen with on-device Depth Effect segmentation. Photos and notifications stay strictly on-device with no cloud uploads and no credential storage.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
@@ -139,7 +146,6 @@ fun SettingsScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Header matching Reference Panel 4
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -201,9 +207,42 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text("PD Depth Effect", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = cs.onSurface)
-                            Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            Text("Custom Lock Screen · v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                         }
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = cs.onSurfaceVariant)
+                    }
+                }
+            }
+
+            // Lock Screen Activation Section (Highest Priority)
+            item {
+                Text("Lock Screen", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = cs.onBackground)
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (matches("Lock Screen Activation overlay notification wake boot")) {
+                        val accent = when {
+                            lockScreenStatus.screenWakeReady -> EmeraldStatus
+                            config.lockScreenEnabled -> Color(0xFFF59E0B)
+                            else -> Color(0xFF2185FF)
+                        }
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Lock,
+                            iconColor = accent,
+                            title = "Lock Screen Activation",
+                            subtitle = lockScreenStatus.overallStatusLabel + " · permissions & wake setup",
+                            onClick = onOpenActivation,
+                            testTag = "settings_open_activation",
+                        )
+                    }
+                    if (matches("Test Lock Screen preview")) {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.PlayArrow,
+                            iconColor = Color(0xFF16A34A),
+                            title = "Test Lock Screen",
+                            subtitle = "Launch the live depth lock screen immediately",
+                            onClick = onTestLockScreen,
+                            testTag = "settings_test_lock_screen",
+                        )
                     }
                 }
             }
@@ -238,7 +277,7 @@ fun SettingsScreen(
                             icon = Icons.Rounded.Schedule,
                             iconColor = Color(0xFF6366F1),
                             title = "Clock Style",
-                            subtitle = "Customize clock look & placement",
+                            subtitle = "Customize lock screen clock & layers",
                             onClick = onOpenCustomize,
                             testTag = "settings_open_customize",
                         )
@@ -249,7 +288,7 @@ fun SettingsScreen(
                             icon = Icons.Rounded.BlurOn,
                             iconColor = Color(0xFF64748B),
                             title = "Background Blur",
-                            subtitle = "Add smooth blur effect behind subject",
+                            subtitle = "Add smooth blur behind foreground subject",
                             checked = blurOn,
                             onCheckedChange = { enabled ->
                                 onUpdateConfig { it.copy(backgroundBlurRadius = if (enabled) 10f else 0f) }
@@ -260,8 +299,8 @@ fun SettingsScreen(
                         SettingsToggleRow(
                             icon = Icons.Rounded.FlashlightOn,
                             iconColor = Color(0xFF2185FF),
-                            title = "Lock-Screen Shortcuts",
-                            subtitle = "Show iPhone-style Torch & Camera in preview",
+                            title = "Lock Screen Shortcuts",
+                            subtitle = "Show iPhone-style Torch & Camera buttons",
                             checked = config.showLockScreenShortcuts,
                             onCheckedChange = { enabled ->
                                 onUpdateConfig { it.copy(showLockScreenShortcuts = enabled) }
@@ -271,24 +310,12 @@ fun SettingsScreen(
                 }
             }
 
-            // Export & Processing
-            if (matches("Export Quality Resolution Motion")) {
+            // Performance Section
+            if (matches("Performance Processing Resolution Motion")) {
                 item {
-                    Text("Export & Performance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = cs.onBackground)
+                    Text("Performance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = cs.onBackground)
                     Spacer(modifier = Modifier.height(6.dp))
-                    StudioSectionCard("Output Settings") {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        ) {
-                            ExportQuality.entries.forEach { q ->
-                                FilterChip(
-                                    selected = config.exportQuality == q,
-                                    onClick = { onUpdateConfig { it.copy(exportQuality = q) } },
-                                    label = { Text(q.label) },
-                                )
-                            }
-                        }
+                    StudioSectionCard("Depth Processing & Motion") {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -319,8 +346,8 @@ fun SettingsScreen(
                     SettingsNavRow(
                         icon = Icons.AutoMirrored.Rounded.HelpOutline,
                         iconColor = Color(0xFF3B82F6),
-                        title = "Help & Support",
-                        subtitle = "Wallpaper guide & device capabilities",
+                        title = "Help & Capabilities",
+                        subtitle = "Activation guide & Android 10 status",
                         onClick = { showHelpDialog = true },
                     )
                     SettingsNavRow(
@@ -453,10 +480,10 @@ private fun CapabilityLine(label: String, ok: Boolean) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = cs.onSurface)
         Text(
-            text = if (ok) "Yes" else "Limited",
+            text = if (ok) "Yes" else "Not set",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = if (ok) Color(0xFF16A34A) else cs.error,
+            color = if (ok) Color(0xFF16A34A) else Color(0xFFF59E0B),
         )
     }
 }

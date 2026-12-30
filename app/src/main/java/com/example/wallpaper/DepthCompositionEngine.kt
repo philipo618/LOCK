@@ -33,14 +33,14 @@ import kotlin.math.roundToInt
  * SINGLE SOURCE OF TRUTH rendering & coordinate engine for PD Depth Effect.
  *
  * Used identically by:
- *   1. Customization portrait smartphone preview (CreateScreen)
- *   2. Home & Effects live previews
- *   3. Full-screen Live Preview (LivePreviewScreen)
- *   4. Final high-resolution wallpaper export (WallpaperExporter)
+ *   1. Real Custom Lock Screen (LockScreenActivity)
+ *   2. Customization portrait smartphone preview (CreateScreen)
+ *   3. Home & Effects live previews
+ *   4. Interactive full-screen Lock Screen Preview (LivePreviewScreen)
  *
  * All positioning is normalized relative to the target portrait frame (frameW x frameH)
  * and typography uses a consistent 390-unit design width so layout matches pixel-for-pixel
- * across preview cards, full screens, and exported wallpapers of any resolution or density.
+ * across preview cards, editor, and the live lock screen of any resolution or density.
  */
 object DepthCompositionEngine {
 

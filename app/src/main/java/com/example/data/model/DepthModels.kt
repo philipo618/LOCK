@@ -100,30 +100,6 @@ enum class AspectRatioPreset(val label: String, val ratioWidth: Float, val ratio
     PORTRAIT_3_4("3:4", 3f, 4f),
 }
 
-enum class ExportQuality(val label: String, val maxHeightPx: Int, val jpegQuality: Int) {
-    BALANCED("Balanced (1080p)", 1920, 90),
-    HIGH("High (1440p)", 2560, 94),
-    ULTRA("Ultra (4K)", 3200, 97),
-}
-
-enum class WallpaperTarget(val label: String) {
-    HOME("Home Screen"),
-    LOCK("Lock Screen"),
-    BOTH("Both Screens"),
-}
-
-data class WallpaperCapabilities(
-    val isSupported: Boolean,
-    val isSetAllowed: Boolean,
-    val supportsSeparateLockScreen: Boolean,
-)
-
-sealed interface WallpaperApplyResult {
-    data class Success(val target: WallpaperTarget, val message: String) : WallpaperApplyResult
-    data class FallbackChooserNeeded(val reason: String) : WallpaperApplyResult
-    data class Failure(val reason: String) : WallpaperApplyResult
-}
-
 @Serializable
 data class WallpaperItem(
     val id: String,
@@ -226,13 +202,18 @@ data class DepthConfig(
     val sceneIntensity: Float = 0.6f, // 0f..1f
     val sceneTiltEnabled: Boolean = true,
     val respectReducedMotion: Boolean = true,
-    // Preview shortcuts & favorites
+    // Custom Lock Screen activation & live overlay display
+    val lockScreenEnabled: Boolean = false,
+    val wakeOnScreenOn: Boolean = true,
+    val showBatteryOnLock: Boolean = true,
+    val showNotificationsOnLock: Boolean = true,
+    val hideSensitiveNotifications: Boolean = false,
+    val showSwipeUnlockHint: Boolean = true,
     val showLockScreenShortcuts: Boolean = true,
     val favoriteWallpaperIds: Set<String> = emptySet(),
     // Theme & Processing
     val themePalette: AppThemePalette = AppThemePalette.BLUE,
     val appearanceMode: AppearanceMode = AppearanceMode.DARK,
-    val exportQuality: ExportQuality = ExportQuality.HIGH,
     val maxProcessingSizePx: Int = 1080,
 )
 

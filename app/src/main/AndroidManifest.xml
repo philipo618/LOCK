@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Minimal, least-privilege permissions for PD Depth Effect -->
-    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <!-- Lock screen wake & background listener permissions -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Optional network access strictly for manual Open-Meteo city weather lookup -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
@@ -38,7 +44,55 @@
             </intent-filter>
         </activity>
 
-        <!-- FileProvider for safe wallpaper export sharing and system camera capture -->
+        <!-- Custom Lock Screen Activity shown when the device wakes (never bypasses secure Keyguard) -->
+        <activity
+            android:name=".lockscreen.LockScreenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:noHistory="false"
+            android:screenOrientation="portrait"
+            android:showForAllUsers="false"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PDDepthEffect.LockScreen"
+            android:turnScreenOn="true" />
+
+        <!-- Foreground service holding dynamic ACTION_SCREEN_ON/OFF/USER_PRESENT receiver -->
+        <service
+            android:name=".lockscreen.LockScreenService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Listens for ACTION_SCREEN_ON and ACTION_SCREEN_OFF broadcasts while the user has enabled the PD Depth Effect custom lock screen." />
+        </service>
+
+        <!-- Restarts LockScreenService after device reboot only when user-enabled -->
+        <receiver
+            android:name=".lockscreen.BootCompletedReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Real NotificationListenerService for lock-screen notification previews -->
+        <service
+            android:name=".notifications.PdNotificationListenerService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- FileProvider for safe system camera photo capture when importing a lock-screen background -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

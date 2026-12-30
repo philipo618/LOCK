@@ -590,10 +590,10 @@ internal fun SceneTabContent(
             }
         }
 
-        StudioSectionCard("Lock Screen Preview Shortcuts") {
+        StudioSectionCard("Lock Screen Controls") {
             ToggleRow(
                 title = "Show Torch & Camera",
-                subtitle = "iPhone-style quick buttons in preview only (never baked into exported wallpaper)",
+                subtitle = "iPhone-style translucent quick buttons on the custom lock screen",
                 checked = cfg.showLockScreenShortcuts,
                 onCheckedChange = { c -> onUpdateConfig(true) { it.copy(showLockScreenShortcuts = c) } },
             )

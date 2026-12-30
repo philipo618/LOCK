@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,14 +14,15 @@ import com.example.data.model.DepthProcessingState
 import com.example.data.model.DepthProject
 import com.example.data.model.SegmentationMode
 import com.example.data.model.TargetDeviceMetrics
-import com.example.data.model.WallpaperApplyResult
-import com.example.data.model.WallpaperCapabilities
 import com.example.data.model.WallpaperItem
-import com.example.data.model.WallpaperTarget
 import com.example.data.model.WeatherSnapshot
+import com.example.lockscreen.LockScreenActivity
+import com.example.lockscreen.LockScreenService
+import com.example.notifications.LockNotificationItem
+import com.example.notifications.NotificationRepository
+import com.example.system.LockScreenPermissions
+import com.example.system.LockScreenStatusSnapshot
 import com.example.wallpaper.DepthCompositionEngine
-import com.example.wallpaper.WallpaperExporter
-import com.example.wallpaper.WallpaperHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,10 +54,22 @@ data class MainUiState(
     val weather: WeatherSnapshot? = null,
     val weatherLoading: Boolean = false,
     val cityResults: List<CitySuggestion> = emptyList(),
-    val wallpaperCapabilities: WallpaperCapabilities = WallpaperCapabilities(true, true, true),
+    val lockScreenStatus: LockScreenStatusSnapshot = LockScreenStatusSnapshot(
+        isEnabledInApp = false,
+        overlayGranted = false,
+        notificationAccessGranted = false,
+        batteryOptimizationIgnored = false,
+        postNotificationsGranted = true,
+        serviceRunning = false,
+        isKeyguardSecure = false,
+        isSamsungDevice = false,
+        androidVersionLabel = "",
+        screenWakeReady = false,
+        needsOverlayForBal = true,
+    ),
+    val activeNotifications: List<LockNotificationItem> = emptyList(),
     val cacheSizeBytes: Long = 0L,
     val showLivePreview: Boolean = false,
-    val isExporting: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val targetMetrics: TargetDeviceMetrics = TargetDeviceMetrics(1080, 2340, 9f / 19.5f, "9:19.5"),
@@ -75,18 +89,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _depthState = MutableStateFlow<DepthProcessingState>(DepthProcessingState.Idle)
     private val _cacheSizeBytes = MutableStateFlow(0L)
     private val _showLivePreview = MutableStateFlow(false)
-    private val _isExporting = MutableStateFlow(false)
     private val _weatherLoading = MutableStateFlow(false)
     private val _cityResults = MutableStateFlow<List<CitySuggestion>>(emptyList())
     private val _overlapState = MutableStateFlow(Pair(0, false))
+    private val _statusRefreshTick = MutableStateFlow(0)
     private val _pendingCrop = MutableStateFlow<PendingCropRequest?>(null)
     val pendingCrop: StateFlow<PendingCropRequest?> = _pendingCrop.asStateFlow()
-
-    private val _shareUriEvents = MutableSharedFlow<Uri>(extraBufferCapacity = 2)
-    val shareUriEvents: SharedFlow<Uri> = _shareUriEvents.asSharedFlow()
-
-    private val _chooserFallbackEvents = MutableSharedFlow<Uri>(extraBufferCapacity = 2)
-    val chooserFallbackEvents: SharedFlow<Uri> = _chooserFallbackEvents.asSharedFlow()
 
     private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
@@ -119,16 +127,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combine(_baseBitmap, _foregroundBitmap, _depthState, _cacheSizeBytes, _showLivePreview) { bg, fg, ds, cache, prev ->
             MediaBundle(bg, fg, ds, cache, prev)
         },
-        combine(_isExporting, _weatherLoading, _cityResults, _historyFlags, _overlapState) { exp, wl, cities, hist, overlap ->
-            ActionBundle(exp, wl, cities, hist.first, hist.second, overlap.first, overlap.second)
+        combine(
+            _weatherLoading,
+            _cityResults,
+            _historyFlags,
+            _overlapState,
+            _statusRefreshTick,
+        ) { wl, cities, hist, overlap, tick ->
+            ActionBundle(wl, cities, hist.first, hist.second, overlap.first, overlap.second, tick)
         },
-    ) { cfgB, mediaB, actB ->
+        combine(LockScreenService.isRunningFlow, NotificationRepository.notifications) { running, notifs ->
+            Pair(running, notifs)
+        },
+    ) { cfgB, mediaB, actB, systemPair ->
+        val (serviceRunning, notifs) = systemPair
         val activeWp = cfgB.wallpapers.find { it.id == cfgB.config.selectedWallpaperId }
             ?: cfgB.wallpapers.firstOrNull()
         val metrics = DepthCompositionEngine.resolveTargetMetrics(
             context = getApplication(),
             preset = cfgB.config.targetAspectRatio,
-            maxExportHeightPx = cfgB.config.exportQuality.maxHeightPx,
+            maxExportHeightPx = cfgB.config.maxProcessingSizePx.coerceAtLeast(1280),
+        )
+        val lockStatus = LockScreenPermissions.inspectStatus(
+            context = getApplication(),
+            isEnabledInApp = cfgB.config.lockScreenEnabled,
+            serviceRunning = serviceRunning,
         )
         MainUiState(
             config = cfgB.config,
@@ -141,10 +164,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             weather = cfgB.weather,
             weatherLoading = actB.weatherLoading,
             cityResults = actB.cityResults,
-            wallpaperCapabilities = WallpaperHelper.inspectCapabilities(getApplication()),
+            lockScreenStatus = lockStatus,
+            activeNotifications = notifs,
             cacheSizeBytes = mediaB.cacheBytes,
             showLivePreview = mediaB.showPreview,
-            isExporting = actB.exporting,
             canUndo = actB.canUndo,
             canRedo = actB.canRedo,
             targetMetrics = metrics,
@@ -157,11 +180,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MainUiState(
             wallpapers = wallpaperRepository.curatedWallpapers,
             activeWallpaper = wallpaperRepository.curatedWallpapers.firstOrNull(),
-            wallpaperCapabilities = WallpaperHelper.inspectCapabilities(application),
+            lockScreenStatus = LockScreenPermissions.inspectStatus(
+                context = application,
+                isEnabledInApp = false,
+                serviceRunning = LockScreenService.isRunningFlow.value,
+            ),
             targetMetrics = DepthCompositionEngine.resolveTargetMetrics(
                 context = application,
                 preset = DepthConfig().targetAspectRatio,
-                maxExportHeightPx = DepthConfig().exportQuality.maxHeightPx,
+                maxExportHeightPx = 1440,
             ),
         ),
     )
@@ -184,6 +211,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    fun setLockScreenEnabled(enabled: Boolean) {
+        val context: Context = getApplication()
+        updateConfig(recordUndo = false) { it.copy(lockScreenEnabled = enabled) }
+        if (enabled) {
+            LockScreenService.start(context)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+                !LockScreenPermissions.canDrawOverlays(context)
+            ) {
+                emitMessage("Enabled — grant Overlay permission for Android 10+ wake launch.")
+            } else {
+                emitMessage("PD Depth Effect lock screen enabled")
+            }
+        } else {
+            LockScreenService.stop(context)
+            emitMessage("PD Depth Effect lock screen disabled")
+        }
+        refreshLockScreenStatus()
+    }
+
+    fun refreshLockScreenStatus() {
+        _statusRefreshTick.value += 1
+    }
+
+    fun launchTestLockScreen(context: Context) {
+        val intent = LockScreenActivity.createIntent(context, isTestMode = true)
+        runCatching { context.startActivity(intent) }
+            .onFailure { emitMessage("Could not open Test Lock Screen.") }
+    }
+
+    fun dismissNotification(key: String) {
+        NotificationRepository.dismissNotification(key)
     }
 
     fun updateConfig(recordUndo: Boolean = true, transform: (DepthConfig) -> DepthConfig) {
@@ -242,7 +302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 clockSizeSp = item.defaultClockSizeSp,
             )
         }
-        emitMessage("Selected ${item.title}")
+        emitMessage("Applied ${item.title} to lock screen")
     }
 
     fun updateOverlapMetrics(overlapPercent: Int, hasValidMask: Boolean) {
@@ -297,7 +357,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val bm = depthEngine.loadWallpaperBitmap(active, maxSizePx = 1440)
             if (bm == null) {
-                emitMessage("Unable to load wallpaper for cropping.")
+                emitMessage("Unable to load background for framing.")
                 return@launch
             }
             _pendingCrop.value = PendingCropRequest(
@@ -341,7 +401,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         subjectRotationDeg = 0f,
                     )
                 }
-                emitMessage("Photo imported — extracting subject depth")
+                emitMessage("Photo added — extracting subject depth for lock screen")
             } else {
                 emitMessage("Could not save cropped photo.")
             }
@@ -361,56 +421,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveCurrentAsProject(name: String) {
+    /**
+     * Saves the current clock/depth/background combination as an internal Lock Style preset
+     * (never exported to Gallery or set via WallpaperManager).
+     */
+    fun saveCurrentAsLockStyle(name: String) {
         val state = uiState.value
         val bg = state.baseBitmap ?: run {
-            emitMessage("Load a wallpaper first before saving a project.")
+            emitMessage("Load a lock screen background first.")
             return
         }
         viewModelScope.launch {
-            val id = "proj_${UUID.randomUUID().toString().take(8)}"
-            val thumbMetrics = DepthCompositionEngine.resolveTargetMetrics(
-                context = getApplication(),
-                preset = state.config.targetAspectRatio,
-                maxExportHeightPx = 1080,
-            )
-            val thumbH = 1080
-            val thumbW = (thumbH * thumbMetrics.aspectRatio).toInt().coerceIn(540, 900)
-            val rendered = WallpaperExporter.renderCompositeWallpaper(
+            val id = "style_${UUID.randomUUID().toString().take(8)}"
+            val thumbW = 360
+            val thumbH = 720
+            val thumb = Bitmap.createBitmap(thumbW, thumbH, Bitmap.Config.ARGB_8888)
+            DepthCompositionEngine.renderFullComposition(
+                canvas = Canvas(thumb),
+                frameW = thumbW.toFloat(),
+                frameH = thumbH.toFloat(),
                 context = getApplication(),
                 config = state.config,
                 backgroundBitmap = bg,
                 foregroundBitmap = state.foregroundBitmap,
                 autoClockDark = currentAutoDark(),
                 weather = state.weather,
-                targetWidthPx = thumbW,
-                targetHeightPx = thumbH,
                 includeClockOverlay = true,
             )
-            val thumbPath = wallpaperRepository.saveProjectThumbnail(id, rendered)
-            rendered.recycle()
+            val thumbPath = wallpaperRepository.saveProjectThumbnail(id, thumb)
+            thumb.recycle()
 
-            val project = DepthProject(
+            val preset = DepthProject(
                 id = id,
-                name = name.trim().ifBlank { state.activeWallpaper?.title ?: "Depth Creation" },
+                name = name.trim().ifBlank { state.activeWallpaper?.title ?: "Lock Style" },
                 wallpaperId = state.config.selectedWallpaperId,
                 createdAtEpochMs = System.currentTimeMillis(),
                 thumbnailPath = thumbPath,
                 config = state.config,
             )
-            preferencesRepository.saveProjects(listOf(project) + projectsFlow.value)
-            emitMessage("Saved \"${project.name}\" to My Wallpapers")
+            preferencesRepository.saveProjects(listOf(preset) + projectsFlow.value)
+            emitMessage("Saved lock style \"${preset.name}\"")
         }
     }
 
     fun openProject(project: DepthProject) {
         updateConfig { project.config }
-        emitMessage("Opened ${project.name}")
+        emitMessage("Applied lock style ${project.name}")
     }
 
     fun duplicateProject(project: DepthProject) {
         viewModelScope.launch {
-            val copyId = "proj_${UUID.randomUUID().toString().take(8)}"
+            val copyId = "style_${UUID.randomUUID().toString().take(8)}"
             val dup = project.copy(
                 id = copyId,
                 name = "${project.name} Copy",
@@ -429,133 +490,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportAndSaveToGallery(context: Context, includeClockOverlay: Boolean = true) {
-        val state = uiState.value
-        val bg = state.baseBitmap ?: return
-        if (_isExporting.value) return
-        viewModelScope.launch {
-            _isExporting.value = true
-            try {
-                val dims = computeExportDimensions(context, state.config)
-                val full = WallpaperExporter.renderCompositeWallpaper(
-                    context = context,
-                    config = state.config,
-                    backgroundBitmap = bg,
-                    foregroundBitmap = state.foregroundBitmap,
-                    autoClockDark = currentAutoDark(),
-                    weather = state.weather,
-                    targetWidthPx = dims.first,
-                    targetHeightPx = dims.second,
-                    includeClockOverlay = includeClockOverlay,
-                )
-                val savedUri = WallpaperExporter.saveToGallery(
-                    context = context,
-                    bitmap = full,
-                    displayName = state.activeWallpaper?.title ?: "pd_depth",
-                    jpegQuality = state.config.exportQuality.jpegQuality,
-                )
-                full.recycle()
-                if (savedUri != null) {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                        emitMessage("Saved to Pictures/PD Depth Effect")
-                    } else {
-                        _shareUriEvents.tryEmit(savedUri)
-                        emitMessage("Prepared wallpaper for saving")
-                    }
-                } else {
-                    emitMessage("Could not export wallpaper image.")
-                }
-            } finally {
-                _isExporting.value = false
-            }
-        }
-    }
-
-    fun shareCurrentWallpaper(context: Context, includeClockOverlay: Boolean = true) {
-        val state = uiState.value
-        val bg = state.baseBitmap ?: return
-        if (_isExporting.value) return
-        viewModelScope.launch {
-            _isExporting.value = true
-            try {
-                val dims = computeExportDimensions(context, state.config)
-                val full = WallpaperExporter.renderCompositeWallpaper(
-                    context = context,
-                    config = state.config,
-                    backgroundBitmap = bg,
-                    foregroundBitmap = state.foregroundBitmap,
-                    autoClockDark = currentAutoDark(),
-                    weather = state.weather,
-                    targetWidthPx = dims.first,
-                    targetHeightPx = dims.second,
-                    includeClockOverlay = includeClockOverlay,
-                )
-                val uri = WallpaperExporter.writeTempShareFile(
-                    context = context,
-                    bitmap = full,
-                    fileName = "pd_depth_${System.currentTimeMillis()}.jpg",
-                    jpegQuality = state.config.exportQuality.jpegQuality,
-                )
-                full.recycle()
-                if (uri != null) {
-                    _shareUriEvents.tryEmit(uri)
-                } else {
-                    emitMessage("Failed to prepare share file.")
-                }
-            } finally {
-                _isExporting.value = false
-            }
-        }
-    }
-
-    fun applyAsWallpaper(context: Context, target: WallpaperTarget, includeClockOverlay: Boolean = true) {
-        val state = uiState.value
-        val bg = state.baseBitmap ?: return
-        if (_isExporting.value) return
-        viewModelScope.launch {
-            _isExporting.value = true
-            try {
-                val dims = computeExportDimensions(context, state.config)
-                val full = WallpaperExporter.renderCompositeWallpaper(
-                    context = context,
-                    config = state.config,
-                    backgroundBitmap = bg,
-                    foregroundBitmap = state.foregroundBitmap,
-                    autoClockDark = currentAutoDark(),
-                    weather = state.weather,
-                    targetWidthPx = dims.first,
-                    targetHeightPx = dims.second,
-                    includeClockOverlay = includeClockOverlay,
-                )
-                when (val result = WallpaperHelper.applyWallpaper(context, full, target)) {
-                    is WallpaperApplyResult.Success -> emitMessage(result.message)
-                    is WallpaperApplyResult.FallbackChooserNeeded -> {
-                        val shareUri = WallpaperExporter.writeTempShareFile(
-                            context = context,
-                            bitmap = full,
-                            fileName = "pd_depth_apply_${System.currentTimeMillis()}.jpg",
-                            jpegQuality = state.config.exportQuality.jpegQuality,
-                        )
-                        if (shareUri != null) {
-                            _chooserFallbackEvents.tryEmit(shareUri)
-                        }
-                        emitMessage(result.reason)
-                    }
-                    is WallpaperApplyResult.Failure -> emitMessage(result.reason)
-                }
-                full.recycle()
-            } finally {
-                _isExporting.value = false
-            }
-        }
-    }
-
     fun reprocessCurrentWallpaper() {
         val state = uiState.value
         val active = state.activeWallpaper ?: return
         lastProcessedSignature = null
         processActiveWallpaper(active, state.config, force = true)
-        emitMessage("Reprocessing depth segmentation…")
+        emitMessage("Reprocessing subject depth…")
     }
 
     fun saveManualMask(editedCutout: Bitmap) {
@@ -659,12 +599,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetVisualSettings() {
         viewModelScope.launch {
+            val wasEnabled = configFlow.value.lockScreenEnabled
             preferencesRepository.resetVisualSettingsKeepLibrary()
+            if (wasEnabled) {
+                preferencesRepository.updateConfig { it.copy(lockScreenEnabled = true) }
+            }
             undoStack.clear()
             redoStack.clear()
             _historyFlags.value = Pair(false, false)
             lastProcessedSignature = null
-            emitMessage("Reset editor settings (kept your library)")
+            emitMessage("Reset lock screen style (kept your backgrounds)")
         }
     }
 
@@ -680,20 +624,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun computeExportDimensions(context: Context, config: DepthConfig): Pair<Int, Int> {
-        val metrics = DepthCompositionEngine.resolveTargetMetrics(
-            context = context,
-            preset = config.targetAspectRatio,
-            maxExportHeightPx = config.exportQuality.maxHeightPx,
-        )
-        return Pair(metrics.widthPx, metrics.heightPx)
-    }
-
     private fun processActiveWallpaper(item: WallpaperItem, cfg: DepthConfig, force: Boolean) {
         processingJob?.cancel()
         processingJob = viewModelScope.launch {
             _depthState.value = DepthProcessingState.Processing(
-                stageLabel = if (cfg.depthEffectEnabled) "Loading image…" else "Preparing wallpaper…",
+                stageLabel = if (cfg.depthEffectEnabled) "Extracting subject…" else "Preparing background…",
                 progress = 0.1f,
             )
             val base = depthEngine.loadWallpaperBitmap(item, cfg.maxProcessingSizePx)
@@ -744,12 +679,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private data class ActionBundle(
-        val exporting: Boolean,
         val weatherLoading: Boolean,
         val cityResults: List<CitySuggestion>,
         val canUndo: Boolean,
         val canRedo: Boolean,
         val overlapPercent: Int,
         val hasValidMask: Boolean,
+        val statusRefreshTick: Int,
     )
 }
