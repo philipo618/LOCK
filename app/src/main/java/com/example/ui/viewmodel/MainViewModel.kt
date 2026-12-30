@@ -6,15 +6,19 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.PDLockScreenApplication
+import com.example.PDDepthApplication
+import com.example.data.model.CitySuggestion
+import com.example.data.model.DepthConfig
 import com.example.data.model.DepthProcessingState
-import com.example.data.model.IntegrationStatusSnapshot
-import com.example.data.model.LockScreenConfig
+import com.example.data.model.DepthProject
 import com.example.data.model.SegmentationMode
-import com.example.data.model.SystemStatusSnapshot
-import com.example.data.model.UnlockMethod
+import com.example.data.model.WallpaperApplyResult
+import com.example.data.model.WallpaperCapabilities
 import com.example.data.model.WallpaperItem
-import com.example.system.LockScreenCompanionService
+import com.example.data.model.WallpaperTarget
+import com.example.data.model.WeatherSnapshot
+import com.example.wallpaper.WallpaperExporter
+import com.example.wallpaper.WallpaperHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class PendingCropRequest(
     val sourceUri: Uri?,
@@ -35,82 +40,102 @@ data class PendingCropRequest(
 )
 
 data class MainUiState(
-    val config: LockScreenConfig = LockScreenConfig(),
+    val config: DepthConfig = DepthConfig(),
     val wallpapers: List<WallpaperItem> = emptyList(),
+    val projects: List<DepthProject> = emptyList(),
     val activeWallpaper: WallpaperItem? = null,
     val baseBitmap: Bitmap? = null,
     val foregroundBitmap: Bitmap? = null,
     val depthState: DepthProcessingState = DepthProcessingState.Idle,
-    val systemStatus: SystemStatusSnapshot = SystemStatusSnapshot(),
-    val integrationStatus: IntegrationStatusSnapshot = IntegrationStatusSnapshot(),
+    val weather: WeatherSnapshot? = null,
+    val weatherLoading: Boolean = false,
+    val cityResults: List<CitySuggestion> = emptyList(),
+    val wallpaperCapabilities: WallpaperCapabilities = WallpaperCapabilities(true, true, true),
     val cacheSizeBytes: Long = 0L,
     val showLivePreview: Boolean = false,
+    val isExporting: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val container = (application as PDLockScreenApplication).container
+    private val container = (application as PDDepthApplication).container
     val preferencesRepository = container.preferencesRepository
     val wallpaperRepository = container.wallpaperRepository
     val depthEngine = container.depthSegmentationEngine
-    val credentialVault = container.authCredentialVault
-    val systemStatusMonitor = container.systemStatusMonitor
+    val weatherRepository = container.weatherRepository
 
     private val _baseBitmap = MutableStateFlow<Bitmap?>(null)
     private val _foregroundBitmap = MutableStateFlow<Bitmap?>(null)
     private val _depthState = MutableStateFlow<DepthProcessingState>(DepthProcessingState.Idle)
     private val _cacheSizeBytes = MutableStateFlow(0L)
     private val _showLivePreview = MutableStateFlow(false)
-    private val _integrationStatus = MutableStateFlow(
-        LockScreenCompanionService.inspectIntegrationStatus(application, userEnabled = false)
-    )
+    private val _isExporting = MutableStateFlow(false)
+    private val _weatherLoading = MutableStateFlow(false)
+    private val _cityResults = MutableStateFlow<List<CitySuggestion>>(emptyList())
     private val _pendingCrop = MutableStateFlow<PendingCropRequest?>(null)
     val pendingCrop: StateFlow<PendingCropRequest?> = _pendingCrop.asStateFlow()
 
-    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _shareUriEvents = MutableSharedFlow<Uri>(extraBufferCapacity = 2)
+    val shareUriEvents: SharedFlow<Uri> = _shareUriEvents.asSharedFlow()
+
+    private val _chooserFallbackEvents = MutableSharedFlow<Uri>(extraBufferCapacity = 2)
+    val chooserFallbackEvents: SharedFlow<Uri> = _chooserFallbackEvents.asSharedFlow()
+
+    private val _toastEvents = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val toastEvents: SharedFlow<String> = _toastEvents.asSharedFlow()
+
+    // Lightweight config undo/redo history
+    private val undoStack = ArrayDeque<DepthConfig>()
+    private val redoStack = ArrayDeque<DepthConfig>()
+    private val _historyFlags = MutableStateFlow(Pair(false, false))
 
     private var processingJob: Job? = null
     private var lastProcessedSignature: String? = null
+    private var pendingCameraUri: Uri? = null
 
-    val configFlow: StateFlow<LockScreenConfig> = preferencesRepository.configFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LockScreenConfig())
+    val configFlow: StateFlow<DepthConfig> = preferencesRepository.configFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DepthConfig())
 
     val wallpapersFlow: StateFlow<List<WallpaperItem>> = wallpaperRepository.allWallpapersFlow
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000),
-            wallpaperRepository.curatedWallpapers,
-        )
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), wallpaperRepository.curatedWallpapers)
+
+    val projectsFlow: StateFlow<List<DepthProject>> = preferencesRepository.projectsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val weatherCacheFlow: StateFlow<WeatherSnapshot?> = preferencesRepository.weatherCacheFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val uiState: StateFlow<MainUiState> = combine(
-        combine(configFlow, wallpapersFlow, systemStatusMonitor.status) { cfg, wps, sys ->
-            Triple(cfg, wps, sys)
+        combine(configFlow, wallpapersFlow, projectsFlow, weatherCacheFlow) { cfg, wps, projs, weather ->
+            ConfigBundle(cfg, wps, projs, weather)
         },
-        combine(
-            _baseBitmap,
-            _foregroundBitmap,
-            _depthState,
-            _cacheSizeBytes,
-            _showLivePreview,
-        ) { bg, fg, ds, cache, preview ->
-            arrayOf<Any?>(bg, fg, ds, cache, preview)
+        combine(_baseBitmap, _foregroundBitmap, _depthState, _cacheSizeBytes, _showLivePreview) { bg, fg, ds, cache, prev ->
+            MediaBundle(bg, fg, ds, cache, prev)
         },
-        combine(_integrationStatus, LockScreenCompanionService.isRunning) { snap, running ->
-            snap.copy(isServiceActuallyRunning = running)
-        }
-    ) { (cfg, wps, sys), extras, integration ->
-        val activeWp = wps.find { it.id == cfg.selectedWallpaperId } ?: wps.firstOrNull()
+        combine(_isExporting, _weatherLoading, _cityResults, _historyFlags) { exp, wl, cities, hist ->
+            ActionBundle(exp, wl, cities, hist.first, hist.second)
+        },
+    ) { cfgB, mediaB, actB ->
+        val activeWp = cfgB.wallpapers.find { it.id == cfgB.config.selectedWallpaperId }
+            ?: cfgB.wallpapers.firstOrNull()
         MainUiState(
-            config = cfg,
-            wallpapers = wps,
+            config = cfgB.config,
+            wallpapers = cfgB.wallpapers,
+            projects = cfgB.projects,
             activeWallpaper = activeWp,
-            baseBitmap = extras[0] as Bitmap?,
-            foregroundBitmap = extras[1] as Bitmap?,
-            depthState = extras[2] as DepthProcessingState,
-            systemStatus = sys,
-            integrationStatus = integration.copy(userEnabled = cfg.activeCompanionEnabled),
-            cacheSizeBytes = extras[3] as Long,
-            showLivePreview = extras[4] as Boolean,
+            baseBitmap = mediaB.base,
+            foregroundBitmap = mediaB.fg,
+            depthState = mediaB.depth,
+            weather = cfgB.weather,
+            weatherLoading = actB.weatherLoading,
+            cityResults = actB.cityResults,
+            wallpaperCapabilities = WallpaperHelper.inspectCapabilities(getApplication()),
+            cacheSizeBytes = mediaB.cacheBytes,
+            showLivePreview = mediaB.showPreview,
+            isExporting = actB.exporting,
+            canUndo = actB.canUndo,
+            canRedo = actB.canRedo,
         )
     }.stateIn(
         viewModelScope,
@@ -118,6 +143,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MainUiState(
             wallpapers = wallpaperRepository.curatedWallpapers,
             activeWallpaper = wallpaperRepository.curatedWallpapers.firstOrNull(),
+            wallpaperCapabilities = WallpaperHelper.inspectCapabilities(application),
         ),
     )
 
@@ -128,7 +154,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val active = wps.find { it.id == cfg.selectedWallpaperId } ?: wps.firstOrNull()
                 Pair(cfg, active)
             }.collect { (cfg, active) ->
-                refreshIntegrationStatus(getApplication(), cfg.activeCompanionEnabled)
                 if (active != null) {
                     val sig = "${active.id}|${cfg.depthEffectEnabled}|${cfg.segmentationMode.name}|" +
                         "${(cfg.maskThreshold * 100).toInt()}|${(cfg.edgeFeatherPx * 10).toInt()}|" +
@@ -142,47 +167,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateConfig(transform: (LockScreenConfig) -> LockScreenConfig) {
+    fun updateConfig(recordUndo: Boolean = true, transform: (DepthConfig) -> DepthConfig) {
         viewModelScope.launch {
+            if (recordUndo) {
+                val cur = configFlow.value
+                val next = transform(cur)
+                if (next != cur) {
+                    undoStack.addLast(cur)
+                    while (undoStack.size > 20) undoStack.removeFirst()
+                    redoStack.clear()
+                    _historyFlags.value = Pair(undoStack.isNotEmpty(), redoStack.isNotEmpty())
+                }
+            }
             preferencesRepository.updateConfig(transform)
         }
     }
 
-    fun refreshIntegrationStatus(context: Context, userEnabled: Boolean = configFlow.value.activeCompanionEnabled) {
-        _integrationStatus.value = LockScreenCompanionService.inspectIntegrationStatus(context, userEnabled)
-    }
-
-    fun selectWallpaper(item: WallpaperItem) {
+    fun undoConfig() {
+        if (undoStack.isEmpty()) return
+        val prev = undoStack.removeLast()
+        redoStack.addLast(configFlow.value)
+        _historyFlags.value = Pair(undoStack.isNotEmpty(), redoStack.isNotEmpty())
         viewModelScope.launch {
-            val recommended = runCatching { SegmentationMode.valueOf(item.recommendedMode) }
-                .getOrDefault(SegmentationMode.AUTO)
-            preferencesRepository.updateConfig { cfg ->
-                cfg.copy(
-                    selectedWallpaperId = item.id,
-                    segmentationMode = recommended,
-                    clockOffsetY = item.defaultClockYOffset,
-                    subjectScale = item.defaultSubjectScale,
-                    subjectOffsetX = 0f,
-                    subjectOffsetY = 0f,
-                    clockSizeSp = item.defaultClockSizeSp,
-                )
-            }
-            _toastEvents.tryEmit("Applied ${item.title}")
+            preferencesRepository.updateConfig { prev }
         }
     }
 
-    fun startGalleryCropImport(uri: Uri) {
+    fun redoConfig() {
+        if (redoStack.isEmpty()) return
+        val next = redoStack.removeLast()
+        undoStack.addLast(configFlow.value)
+        _historyFlags.value = Pair(undoStack.isNotEmpty(), redoStack.isNotEmpty())
+        viewModelScope.launch {
+            preferencesRepository.updateConfig { next }
+        }
+    }
+
+    fun selectWallpaper(item: WallpaperItem) {
+        val recommended = runCatching { SegmentationMode.valueOf(item.recommendedMode) }
+            .getOrDefault(SegmentationMode.AUTO)
+        updateConfig { cfg ->
+            cfg.copy(
+                selectedWallpaperId = item.id,
+                segmentationMode = recommended,
+                clockOffsetY = item.defaultClockYOffset,
+                clockOffsetX = 0f,
+                subjectScale = item.defaultSubjectScale,
+                subjectOffsetX = 0f,
+                subjectOffsetY = 0f,
+                clockSizeSp = item.defaultClockSizeSp,
+            )
+        }
+        emitMessage("Selected ${item.title}")
+    }
+
+    fun createCameraCaptureUri(): Uri {
+        return wallpaperRepository.createTempCameraCaptureUri().also { pendingCameraUri = it }
+    }
+
+    fun handleCameraCaptureResult(success: Boolean) {
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (success && uri != null) {
+            startGalleryCropImport(uri, initialLabel = "Camera Photo")
+        }
+    }
+
+    fun startGalleryCropImport(uri: Uri, initialLabel: String = "My Photo") {
         viewModelScope.launch {
             wallpaperRepository.takePersistableReadPermission(uri)
             val preview = wallpaperRepository.loadPreviewBitmapFromUri(uri, maxDimPx = 1440)
             if (preview == null) {
-                _toastEvents.tryEmit("Could not open selected image. Try another photo format.")
+                emitMessage("Could not open selected image. Try another photo format.")
                 return@launch
             }
             _pendingCrop.value = PendingCropRequest(
                 sourceUri = uri,
                 bitmap = preview,
-                initialLabel = "My Photo",
+                initialLabel = initialLabel,
                 replaceWallpaperId = null,
             )
         }
@@ -193,7 +255,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val bm = depthEngine.loadWallpaperBitmap(active, maxSizePx = 1440)
             if (bm == null) {
-                _toastEvents.tryEmit("Unable to load wallpaper for cropping.")
+                emitMessage("Unable to load wallpaper for cropping.")
                 return@launch
             }
             _pendingCrop.value = PendingCropRequest(
@@ -220,10 +282,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 replaceWallpaperId = req.replaceWallpaperId,
             )
             if (saved != null) {
-                // Force fresh segmentation on newly cropped image
                 depthEngine.clearCacheForWallpaper(saved.id)
                 lastProcessedSignature = null
-                preferencesRepository.updateConfig { cfg ->
+                updateConfig { cfg ->
                     cfg.copy(
                         selectedWallpaperId = saved.id,
                         segmentationMode = SegmentationMode.AUTO,
@@ -233,9 +294,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         subjectScale = 1.0f,
                     )
                 }
-                _toastEvents.tryEmit("Photo saved — extracting depth subject")
+                emitMessage("Photo imported — extracting subject depth")
             } else {
-                _toastEvents.tryEmit("Could not save cropped wallpaper.")
+                emitMessage("Could not save cropped photo.")
             }
         }
     }
@@ -246,11 +307,192 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             wallpaperRepository.deleteUserWallpaper(item.id)
             depthEngine.clearCacheForWallpaper(item.id)
             if (configFlow.value.selectedWallpaperId == item.id) {
-                val fallback = wallpaperRepository.curatedWallpapers.first()
-                selectWallpaper(fallback)
+                selectWallpaper(wallpaperRepository.curatedWallpapers.first())
             }
             refreshCacheSize()
-            _toastEvents.tryEmit("Removed custom wallpaper")
+            emitMessage("Removed ${item.title}")
+        }
+    }
+
+    fun saveCurrentAsProject(name: String) {
+        val state = uiState.value
+        val bg = state.baseBitmap ?: run {
+            emitMessage("Load a wallpaper first before saving a project.")
+            return
+        }
+        viewModelScope.launch {
+            val id = "proj_${UUID.randomUUID().toString().take(8)}"
+            val rendered = WallpaperExporter.renderCompositeWallpaper(
+                context = getApplication(),
+                config = state.config,
+                backgroundBitmap = bg,
+                foregroundBitmap = state.foregroundBitmap,
+                autoClockDark = currentAutoDark(),
+                weather = state.weather,
+                targetWidthPx = 540,
+                targetHeightPx = 1080,
+                includeClockOverlay = true,
+            )
+            val thumbPath = wallpaperRepository.saveProjectThumbnail(id, rendered)
+            rendered.recycle()
+
+            val project = DepthProject(
+                id = id,
+                name = name.trim().ifBlank { state.activeWallpaper?.title ?: "Depth Creation" },
+                wallpaperId = state.config.selectedWallpaperId,
+                createdAtEpochMs = System.currentTimeMillis(),
+                thumbnailPath = thumbPath,
+                config = state.config,
+            )
+            preferencesRepository.saveProjects(listOf(project) + projectsFlow.value)
+            emitMessage("Saved \"${project.name}\" to My Wallpapers")
+        }
+    }
+
+    fun openProject(project: DepthProject) {
+        updateConfig { project.config }
+        emitMessage("Opened ${project.name}")
+    }
+
+    fun duplicateProject(project: DepthProject) {
+        viewModelScope.launch {
+            val copyId = "proj_${UUID.randomUUID().toString().take(8)}"
+            val dup = project.copy(
+                id = copyId,
+                name = "${project.name} Copy",
+                createdAtEpochMs = System.currentTimeMillis(),
+            )
+            preferencesRepository.saveProjects(listOf(dup) + projectsFlow.value)
+            emitMessage("Duplicated ${project.name}")
+        }
+    }
+
+    fun deleteProject(project: DepthProject) {
+        viewModelScope.launch {
+            wallpaperRepository.deleteProjectThumbnail(project.thumbnailPath)
+            preferencesRepository.saveProjects(projectsFlow.value.filterNot { it.id == project.id })
+            emitMessage("Deleted ${project.name}")
+        }
+    }
+
+    fun exportAndSaveToGallery(context: Context, includeClockOverlay: Boolean = true) {
+        val state = uiState.value
+        val bg = state.baseBitmap ?: return
+        if (_isExporting.value) return
+        viewModelScope.launch {
+            _isExporting.value = true
+            try {
+                val dims = computeExportDimensions(context, state.config.exportQuality.maxHeightPx)
+                val full = WallpaperExporter.renderCompositeWallpaper(
+                    context = context,
+                    config = state.config,
+                    backgroundBitmap = bg,
+                    foregroundBitmap = state.foregroundBitmap,
+                    autoClockDark = currentAutoDark(),
+                    weather = state.weather,
+                    targetWidthPx = dims.first,
+                    targetHeightPx = dims.second,
+                    includeClockOverlay = includeClockOverlay,
+                )
+                val savedUri = WallpaperExporter.saveToGallery(
+                    context = context,
+                    bitmap = full,
+                    displayName = state.activeWallpaper?.title ?: "pd_depth",
+                    jpegQuality = state.config.exportQuality.jpegQuality,
+                )
+                full.recycle()
+                if (savedUri != null) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        emitMessage("Saved to Pictures/PD Depth Effect")
+                    } else {
+                        _shareUriEvents.tryEmit(savedUri)
+                        emitMessage("Prepared wallpaper for saving")
+                    }
+                } else {
+                    emitMessage("Could not export wallpaper image.")
+                }
+            } finally {
+                _isExporting.value = false
+            }
+        }
+    }
+
+    fun shareCurrentWallpaper(context: Context, includeClockOverlay: Boolean = true) {
+        val state = uiState.value
+        val bg = state.baseBitmap ?: return
+        if (_isExporting.value) return
+        viewModelScope.launch {
+            _isExporting.value = true
+            try {
+                val dims = computeExportDimensions(context, state.config.exportQuality.maxHeightPx)
+                val full = WallpaperExporter.renderCompositeWallpaper(
+                    context = context,
+                    config = state.config,
+                    backgroundBitmap = bg,
+                    foregroundBitmap = state.foregroundBitmap,
+                    autoClockDark = currentAutoDark(),
+                    weather = state.weather,
+                    targetWidthPx = dims.first,
+                    targetHeightPx = dims.second,
+                    includeClockOverlay = includeClockOverlay,
+                )
+                val uri = WallpaperExporter.writeTempShareFile(
+                    context = context,
+                    bitmap = full,
+                    fileName = "pd_depth_${System.currentTimeMillis()}.jpg",
+                    jpegQuality = state.config.exportQuality.jpegQuality,
+                )
+                full.recycle()
+                if (uri != null) {
+                    _shareUriEvents.tryEmit(uri)
+                } else {
+                    emitMessage("Failed to prepare share file.")
+                }
+            } finally {
+                _isExporting.value = false
+            }
+        }
+    }
+
+    fun applyAsWallpaper(context: Context, target: WallpaperTarget, includeClockOverlay: Boolean = true) {
+        val state = uiState.value
+        val bg = state.baseBitmap ?: return
+        if (_isExporting.value) return
+        viewModelScope.launch {
+            _isExporting.value = true
+            try {
+                val dims = computeExportDimensions(context, state.config.exportQuality.maxHeightPx)
+                val full = WallpaperExporter.renderCompositeWallpaper(
+                    context = context,
+                    config = state.config,
+                    backgroundBitmap = bg,
+                    foregroundBitmap = state.foregroundBitmap,
+                    autoClockDark = currentAutoDark(),
+                    weather = state.weather,
+                    targetWidthPx = dims.first,
+                    targetHeightPx = dims.second,
+                    includeClockOverlay = includeClockOverlay,
+                )
+                when (val result = WallpaperHelper.applyWallpaper(context, full, target)) {
+                    is WallpaperApplyResult.Success -> emitMessage(result.message)
+                    is WallpaperApplyResult.FallbackChooserNeeded -> {
+                        val shareUri = WallpaperExporter.writeTempShareFile(
+                            context = context,
+                            bitmap = full,
+                            fileName = "pd_depth_apply_${System.currentTimeMillis()}.jpg",
+                            jpegQuality = state.config.exportQuality.jpegQuality,
+                        )
+                        if (shareUri != null) {
+                            _chooserFallbackEvents.tryEmit(shareUri)
+                        }
+                        emitMessage(result.reason)
+                    }
+                    is WallpaperApplyResult.Failure -> emitMessage(result.reason)
+                }
+                full.recycle()
+            } finally {
+                _isExporting.value = false
+            }
         }
     }
 
@@ -259,7 +501,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val active = state.activeWallpaper ?: return
         lastProcessedSignature = null
         processActiveWallpaper(active, state.config, force = true)
-        _toastEvents.tryEmit("Reprocessing depth layer…")
+        emitMessage("Reprocessing depth segmentation…")
     }
 
     fun saveManualMask(editedCutout: Bitmap) {
@@ -268,23 +510,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val path = depthEngine.saveManualCutout(active.id, editedCutout)
             if (path != null) {
                 _foregroundBitmap.value = editedCutout.copy(Bitmap.Config.ARGB_8888, false)
-                val curState = _depthState.value
-                val autoDark = (curState as? DepthProcessingState.Ready)?.autoClockDark
-                    ?: (curState as? DepthProcessingState.Fallback)?.autoClockDark
-                    ?: false
                 _depthState.value = DepthProcessingState.Ready(
                     wallpaperId = active.id,
                     foregroundMaskPath = path,
                     engineUsed = "Manual Refined",
                     coveragePercent = 0,
-                    autoClockDark = autoDark,
+                    autoClockDark = currentAutoDark(),
                     hasManualEdits = true,
                     fromCache = false,
                 )
                 refreshCacheSize()
-                _toastEvents.tryEmit("Manual mask saved")
+                emitMessage("Saved refined subject mask")
             } else {
-                _toastEvents.tryEmit("Failed to save manual mask.")
+                emitMessage("Failed to save manual mask.")
             }
         }
     }
@@ -297,43 +535,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun searchWeatherCities(query: String) {
+        viewModelScope.launch {
+            _weatherLoading.value = true
+            val res = weatherRepository.searchCities(query)
+            _weatherLoading.value = false
+            res.onSuccess { list ->
+                _cityResults.value = list
+                if (list.isEmpty() && query.trim().length >= 2) {
+                    emitMessage("No matching cities found.")
+                }
+            }.onFailure { err ->
+                _cityResults.value = emptyList()
+                emitMessage(err.message ?: "Unable to search cities.")
+            }
+        }
+    }
+
+    fun selectWeatherCity(city: CitySuggestion) {
+        _cityResults.value = emptyList()
+        updateConfig(recordUndo = false) { cfg ->
+            cfg.copy(
+                showWeatherWidget = true,
+                weatherCityLabel = city.name,
+                weatherLat = city.latitude,
+                weatherLon = city.longitude,
+            )
+        }
+        refreshWeather(city.name, city.latitude, city.longitude)
+    }
+
+    fun refreshWeather(
+        cityName: String = configFlow.value.weatherCityLabel,
+        lat: Double = configFlow.value.weatherLat,
+        lon: Double = configFlow.value.weatherLon,
+    ) {
+        if (cityName.isBlank()) {
+            emitMessage("Select a city first to load real weather.")
+            return
+        }
+        viewModelScope.launch {
+            _weatherLoading.value = true
+            val snap = weatherRepository.fetchCurrentWeather(cityName, lat, lon)
+            _weatherLoading.value = false
+            if (!snap.isError) {
+                preferencesRepository.saveWeatherSnapshot(snap)
+                emitMessage("Weather updated for $cityName")
+            } else {
+                emitMessage(snap.errorMessage ?: "Weather unavailable right now.")
+            }
+        }
+    }
+
     fun setLivePreviewVisible(visible: Boolean) {
         _showLivePreview.value = visible
-    }
-
-    fun toggleCompanionService(context: Context, enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.updateConfig { it.copy(activeCompanionEnabled = enabled) }
-            try {
-                if (enabled) {
-                    LockScreenCompanionService.start(context)
-                    _toastEvents.tryEmit("Active lock screen integration started")
-                } else {
-                    LockScreenCompanionService.stop(context)
-                    _toastEvents.tryEmit("Active lock screen integration stopped")
-                }
-            } catch (_: Exception) {
-                _toastEvents.tryEmit("Unable to start companion service on this Android build.")
-            }
-            refreshIntegrationStatus(context, enabled)
-        }
-    }
-
-    fun saveCredential(method: UnlockMethod, chars: CharArray): Boolean {
-        val ok = credentialVault.saveCredential(method, chars)
-        if (ok) {
-            updateConfig { it.copy(unlockMethod = method) }
-            _toastEvents.tryEmit("${method.label} saved securely on device")
-        } else {
-            _toastEvents.tryEmit("Could not save credential.")
-        }
-        return ok
-    }
-
-    fun clearAllAuthCredentials() {
-        credentialVault.clearAll()
-        updateConfig { it.copy(unlockMethod = UnlockMethod.SWIPE_ONLY) }
-        _toastEvents.tryEmit("Cleared local app-level lock credentials")
     }
 
     fun clearDepthCache() {
@@ -341,19 +596,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val freed = depthEngine.clearCache()
             refreshCacheSize()
             lastProcessedSignature = null
-            val kb = (freed / 1024L).coerceAtLeast(0L)
-            _toastEvents.tryEmit("Cleared depth cache ($kb KB freed)")
+            emitMessage("Cleared depth cache (${(freed / 1024L).coerceAtLeast(0L)} KB freed)")
             uiState.value.activeWallpaper?.let { wp ->
                 processActiveWallpaper(wp, uiState.value.config, force = false)
             }
         }
     }
 
-    fun resetCustomizations() {
+    fun resetVisualSettings() {
         viewModelScope.launch {
-            preferencesRepository.resetCustomizationsKeepWallpaperAndAuth()
+            preferencesRepository.resetVisualSettingsKeepLibrary()
+            undoStack.clear()
+            redoStack.clear()
+            _historyFlags.value = Pair(false, false)
             lastProcessedSignature = null
-            _toastEvents.tryEmit("Reset visual settings to defaults")
+            emitMessage("Reset editor settings (kept your library)")
         }
     }
 
@@ -361,15 +618,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _toastEvents.tryEmit(message)
     }
 
-    private fun processActiveWallpaper(
-        item: WallpaperItem,
-        cfg: LockScreenConfig,
-        force: Boolean,
-    ) {
+    private fun currentAutoDark(): Boolean {
+        return when (val s = _depthState.value) {
+            is DepthProcessingState.Ready -> s.autoClockDark
+            is DepthProcessingState.Fallback -> s.autoClockDark
+            else -> false
+        }
+    }
+
+    private fun computeExportDimensions(context: Context, maxHeightPx: Int): Pair<Int, Int> {
+        val dm = context.resources.displayMetrics
+        val aspect = (dm.widthPixels.toFloat() / dm.heightPixels.toFloat().coerceAtLeast(1f))
+            .coerceIn(0.42f, 0.65f)
+        val outH = maxHeightPx.coerceIn(1280, 3200)
+        val outW = (outH * aspect).toInt().coerceIn(720, 1800)
+        return Pair(outW, outH)
+    }
+
+    private fun processActiveWallpaper(item: WallpaperItem, cfg: DepthConfig, force: Boolean) {
         processingJob?.cancel()
         processingJob = viewModelScope.launch {
             _depthState.value = DepthProcessingState.Processing(
-                if (cfg.depthEffectEnabled) "Extracting subject…" else "Loading wallpaper…"
+                stageLabel = if (cfg.depthEffectEnabled) "Loading image…" else "Preparing wallpaper…",
+                progress = 0.1f,
             )
             val base = depthEngine.loadWallpaperBitmap(item, cfg.maxProcessingSizePx)
             _baseBitmap.value = base
@@ -383,6 +654,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 maxSizePx = cfg.maxProcessingSizePx,
                 edgeDecontamination = cfg.edgeDecontamination,
                 forceReprocess = force,
+                onProgress = { stage, progress ->
+                    _depthState.value = DepthProcessingState.Processing(stage, progress)
+                },
             )
             _depthState.value = result
             _foregroundBitmap.value = if (result is DepthProcessingState.Ready) {
@@ -399,4 +673,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _cacheSizeBytes.value = depthEngine.getCacheSizeBytes()
         }
     }
+
+    private data class ConfigBundle(
+        val config: DepthConfig,
+        val wallpapers: List<WallpaperItem>,
+        val projects: List<DepthProject>,
+        val weather: WeatherSnapshot?,
+    )
+
+    private data class MediaBundle(
+        val base: Bitmap?,
+        val fg: Bitmap?,
+        val depth: DepthProcessingState,
+        val cacheBytes: Long,
+        val showPreview: Boolean,
+    )
+
+    private data class ActionBundle(
+        val exporting: Boolean,
+        val weatherLoading: Boolean,
+        val cityResults: List<CitySuggestion>,
+        val canUndo: Boolean,
+        val canRedo: Boolean,
+    )
 }

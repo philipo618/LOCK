@@ -6,6 +6,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.provider.Settings
 import android.view.Display
 import android.view.Surface
 import androidx.compose.runtime.Composable
@@ -17,16 +18,37 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 
 /**
+ * Checks whether the user enabled Android's system reduced-motion setting
+ * (animator duration scale == 0).
+ */
+fun isSystemReducedMotionEnabled(context: Context): Boolean {
+    return try {
+        val scale = Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+        scale <= 0.01f
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/**
  * Lifecycle-aware subtle parallax sensor offset provider.
- * Uses DisplayManager for screen rotation remapping and throttles updates cleanly for battery life.
+ * Uses DisplayManager for screen rotation remapping and unregisters immediately when disabled
+ * or when leaving the active preview screen to avoid draining battery.
  */
 @Composable
-fun rememberParallaxOffset(enabled: Boolean): State<Offset> {
+fun rememberParallaxOffset(
+    enabled: Boolean,
+    respectReducedMotion: Boolean = true,
+): State<Offset> {
     val context = LocalContext.current
     val offsetState = remember { mutableStateOf(Offset.Zero) }
 
-    DisposableEffect(context, enabled) {
-        if (!enabled) {
+    DisposableEffect(context, enabled, respectReducedMotion) {
+        if (!enabled || (respectReducedMotion && isSystemReducedMotionEnabled(context))) {
             offsetState.value = Offset.Zero
             return@DisposableEffect onDispose {}
         }
@@ -37,6 +59,7 @@ fun rememberParallaxOffset(enabled: Boolean): State<Offset> {
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
         if (sensorManager == null || sensor == null) {
+            offsetState.value = Offset.Zero
             return@DisposableEffect onDispose {}
         }
 
@@ -62,9 +85,8 @@ fun rememberParallaxOffset(enabled: Boolean): State<Offset> {
                     else -> event.values[1]
                 }
 
-                // Normalize around comfortable portrait holding angle (~6 m/s^2 vertical gravity)
-                val targetX = (-rawX / 4.5f).coerceIn(-1f, 1f)
-                val targetY = ((rawY - 6.0f) / 4.5f).coerceIn(-1f, 1f)
+                val targetX = (-rawX / 4.2f).coerceIn(-1f, 1f)
+                val targetY = ((rawY - 6.0f) / 4.2f).coerceIn(-1f, 1f)
 
                 smoothX += (targetX - smoothX) * 0.14f
                 smoothY += (targetY - smoothY) * 0.14f

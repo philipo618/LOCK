@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -43,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,17 +62,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.NavyOutline
-import com.example.ui.theme.NavySurface
-import com.example.ui.theme.PdCrimson
-import com.example.ui.theme.PureWhite
-import com.example.ui.theme.SlateTextMuted
 
 /**
- * Interactive manual brush editor letting users refine imperfect depth masks directly on device.
- * - Restore mode copies original wallpaper pixels back into the foreground mask.
- * - Erase mode clears unwanted background pixels out of the foreground mask.
+ * Interactive manual brush editor with Undo/Redo snapshot history so users can
+ * refine imperfect foreground masks safely directly on device.
  */
 @Composable
 fun MaskTouchUpDialog(
@@ -96,9 +92,27 @@ fun MaskTouchUpDialog(
         }
     }
 
+    // Bounded snapshot history (max 8 undo steps to keep memory safe)
+    val undoStack = remember(editableBitmap) { mutableStateListOf<Bitmap>() }
+    val redoStack = remember(editableBitmap) { mutableStateListOf<Bitmap>() }
+
     var strokeRevision by remember { mutableIntStateOf(0) }
     var eraseMode by remember { mutableStateOf(false) }
-    var brushRadiusNorm by remember { mutableFloatStateOf(0.065f) } // fraction of image width
+    var brushRadiusNorm by remember { mutableFloatStateOf(0.065f) }
+
+    fun pushUndoSnapshot() {
+        val snap = editableBitmap.copy(Bitmap.Config.ARGB_8888, false)
+        undoStack.add(snap)
+        if (undoStack.size > 8) undoStack.removeAt(0)
+        redoStack.clear()
+    }
+
+    fun restoreBitmapFromSnapshot(snapshot: Bitmap) {
+        val canvas = Canvas(editableBitmap)
+        canvas.drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        canvas.drawBitmap(snapshot, 0f, 0f, null)
+        strokeRevision++
+    }
 
     val applyBrush: (Offset, Float, Float) -> Unit = { pos, viewW, viewH ->
         if (viewW > 0f && viewH > 0f) {
@@ -113,7 +127,6 @@ fun MaskTouchUpDialog(
                 }
                 canvas.drawCircle(bmX, bmY, radiusPx, paint)
             } else {
-                // Restore circular patch directly from baseBitmap
                 val patchSize = (radiusPx * 2f).toInt().coerceAtLeast(4)
                 val patch = Bitmap.createBitmap(patchSize, patchSize, Bitmap.Config.ARGB_8888)
                 val pCanvas = Canvas(patch)
@@ -135,17 +148,18 @@ fun MaskTouchUpDialog(
         }
     }
 
+    val cs = MaterialTheme.colorScheme
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            color = NavyDeep,
+            color = cs.surface,
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp)
-                .border(1.dp, NavyOutline, RoundedCornerShape(24.dp)),
+                .border(1.dp, cs.outline, RoundedCornerShape(24.dp)),
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -153,26 +167,49 @@ fun MaskTouchUpDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Refine Depth Mask",
+                            text = "Refine Subject Mask",
                             style = MaterialTheme.typography.headlineSmall,
-                            color = PureWhite,
+                            color = cs.onSurface,
                         )
                         Text(
-                            text = "Paint to restore or erase subject edges",
+                            text = "Restore subject edges or erase stray background",
                             style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextMuted,
+                            color = cs.onSurfaceVariant,
                         )
                     }
+                    IconButton(
+                        enabled = undoStack.isNotEmpty(),
+                        onClick = {
+                            val current = editableBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            redoStack.add(current)
+                            val prev = undoStack.removeAt(undoStack.lastIndex)
+                            restoreBitmapFromSnapshot(prev)
+                        },
+                        modifier = Modifier.testTag("mask_undo_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo stroke")
+                    }
+                    IconButton(
+                        enabled = redoStack.isNotEmpty(),
+                        onClick = {
+                            val current = editableBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            undoStack.add(current)
+                            val next = redoStack.removeAt(redoStack.lastIndex)
+                            restoreBitmapFromSnapshot(next)
+                        },
+                        modifier = Modifier.testTag("mask_redo_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo stroke")
+                    }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close editor", tint = PureWhite)
+                        Icon(Icons.Rounded.Close, contentDescription = "Close editor")
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Interactive Canvas matching base wallpaper aspect ratio
                 val aspect = (baseBitmap.width.toFloat() / baseBitmap.height.toFloat()).coerceIn(0.45f, 1.0f)
                 val displayFg = remember(strokeRevision) { editableBitmap.asImageBitmap() }
                 Box(
@@ -180,7 +217,7 @@ fun MaskTouchUpDialog(
                         .fillMaxWidth()
                         .height(340.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF030710)),
+                        .background(Color(0xFF040812)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -189,29 +226,30 @@ fun MaskTouchUpDialog(
                             .fillMaxSize()
                             .pointerInput(eraseMode, brushRadiusNorm) {
                                 detectTapGestures { offset ->
+                                    pushUndoSnapshot()
                                     applyBrush(offset, size.width.toFloat(), size.height.toFloat())
                                 }
                             }
                             .pointerInput(eraseMode, brushRadiusNorm) {
-                                detectDragGestures { change, _ ->
-                                    change.consume()
-                                    applyBrush(change.position, size.width.toFloat(), size.height.toFloat())
-                                }
+                                detectDragGestures(
+                                    onDragStart = { pushUndoSnapshot() },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        applyBrush(change.position, size.width.toFloat(), size.height.toFloat())
+                                    },
+                                )
                             }
                     ) {
-                        // Dimmed original photo behind mask
                         Image(
                             bitmap = baseBitmap.asImageBitmap(),
-                            contentDescription = "Original wallpaper reference",
+                            contentDescription = "Original photo reference",
                             contentScale = ContentScale.FillBounds,
                             alpha = 0.28f,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        // Highlighted crimson/blue tint behind foreground mask to clearly reveal edges
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawRect(color = Color(0xFF0C182D).copy(alpha = 0.35f))
                         }
-                        // Live editable foreground cutout
                         Image(
                             bitmap = displayFg,
                             contentDescription = "Editable foreground mask",
@@ -223,10 +261,7 @@ fun MaskTouchUpDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     FilterChip(
                         selected = !eraseMode,
                         onClick = { eraseMode = false },
@@ -249,11 +284,7 @@ fun MaskTouchUpDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Brush Size",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SlateTextMuted,
-                    )
+                    Text("Brush Size", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(12.dp))
                     Slider(
                         value = brushRadiusNorm,
@@ -264,17 +295,14 @@ fun MaskTouchUpDialog(
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = onResetToAuto,
                         modifier = Modifier.weight(1f).testTag("mask_reset_button"),
                     ) {
                         Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Auto Reset")
+                        Text("Reset Auto")
                     }
                     Button(
                         onClick = { onSave(editableBitmap) },

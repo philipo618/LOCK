@@ -1,8 +1,8 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,52 +20,47 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Smartphone
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ui.screens.CustomizeStudioScreen
-import com.example.ui.screens.ImmersiveLockScreenHost
-import com.example.ui.screens.PreviewHomeScreen
-import com.example.ui.screens.SettingsAndAboutScreen
-import com.example.ui.screens.UnlockSecurityScreen
-import com.example.ui.screens.WallpapersScreen
-import com.example.ui.theme.NavyDeep
-import com.example.ui.theme.NavyVoid
-import com.example.ui.theme.PDLockScreenTheme
-import com.example.ui.theme.PureWhite
-import com.example.ui.theme.SlateTextMuted
+import com.example.ui.components.WallpaperCropDialog
+import com.example.ui.screens.CreateScreen
+import com.example.ui.screens.EffectsScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.LivePreviewScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.PDDepthTheme
 import com.example.ui.viewmodel.MainViewModel
+import com.example.wallpaper.WallpaperHelper
 
 enum class AppDestination(
     val labelRes: Int,
@@ -73,10 +68,10 @@ enum class AppDestination(
     val unselectedIcon: ImageVector,
     val testTag: String,
 ) {
-    PREVIEW(R.string.nav_preview, Icons.Rounded.Smartphone, Icons.Outlined.Smartphone, "nav_preview"),
-    WALLPAPERS(R.string.nav_wallpapers, Icons.Rounded.PhotoLibrary, Icons.Outlined.PhotoLibrary, "nav_wallpapers"),
-    STUDIO(R.string.nav_studio, Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_studio"),
-    SECURITY(R.string.nav_security, Icons.Rounded.Lock, Icons.Outlined.Lock, "nav_security"),
+    HOME(R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+    CREATE(R.string.nav_create, Icons.Rounded.Layers, Icons.Outlined.Layers, "nav_create"),
+    LIBRARY(R.string.nav_wallpapers, Icons.Rounded.PhotoLibrary, Icons.Outlined.PhotoLibrary, "nav_library"),
+    EFFECTS(R.string.nav_effects, Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_effects"),
     SETTINGS(R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings"),
 }
 
@@ -92,25 +87,30 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val pendingCrop by viewModel.pendingCrop.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
-            var activeDestination by remember { mutableStateOf(AppDestination.PREVIEW) }
+            var activeDestination by remember { mutableStateOf(AppDestination.HOME) }
 
             LaunchedEffect(Unit) {
-                viewModel.toastEvents.collect { msg ->
-                    snackbarHostState.showSnackbar(msg)
-                }
+                viewModel.toastEvents.collect { msg -> snackbarHostState.showSnackbar(msg) }
+            }
+            LaunchedEffect(Unit) {
+                viewModel.shareUriEvents.collect { uri -> launchShareIntent(uri) }
+            }
+            LaunchedEffect(Unit) {
+                viewModel.chooserFallbackEvents.collect { uri -> launchWallpaperChooser(uri) }
             }
 
-            PDLockScreenTheme(accentPreset = uiState.config.accentPreset) {
-                val accentColor = Color(uiState.config.accentPreset.colorHex)
+            PDDepthTheme(
+                palette = uiState.config.themePalette,
+                appearanceMode = uiState.config.appearanceMode,
+            ) {
+                val cs = MaterialTheme.colorScheme
 
                 pendingCrop?.let { cropReq ->
-                    com.example.ui.components.WallpaperCropDialog(
+                    WallpaperCropDialog(
                         sourceBitmap = cropReq.bitmap,
                         initialLabel = cropReq.initialLabel,
-                        accentColor = accentColor,
-                        onConfirmCrop = { cropped, label ->
-                            viewModel.confirmCropAndApply(cropped, label)
-                        },
+                        accentColor = cs.primary,
+                        onConfirmCrop = { cropped, label -> viewModel.confirmCropAndApply(cropped, label) },
                         onDismiss = { viewModel.cancelPendingCrop() },
                     )
                 }
@@ -120,13 +120,13 @@ class MainActivity : ComponentActivity() {
                         val useRail = maxWidth >= 600.dp
 
                         Scaffold(
-                            containerColor = NavyVoid,
+                            containerColor = cs.background,
                             contentWindowInsets = WindowInsets.safeDrawing,
                             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                             bottomBar = {
                                 if (!useRail) {
                                     NavigationBar(
-                                        containerColor = NavyDeep,
+                                        containerColor = cs.surface,
                                         windowInsets = WindowInsets.navigationBars,
                                     ) {
                                         AppDestination.entries.forEach { dest ->
@@ -142,13 +142,6 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 },
                                                 label = { Text(label) },
-                                                colors = NavigationBarItemDefaults.colors(
-                                                    selectedIconColor = PureWhite,
-                                                    selectedTextColor = accentColor,
-                                                    indicatorColor = accentColor.copy(alpha = 0.24f),
-                                                    unselectedIconColor = SlateTextMuted,
-                                                    unselectedTextColor = SlateTextMuted,
-                                                ),
                                                 modifier = Modifier.testTag(dest.testTag),
                                             )
                                         }
@@ -163,7 +156,7 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 if (useRail) {
                                     NavigationRail(
-                                        containerColor = NavyDeep,
+                                        containerColor = cs.surface,
                                         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
                                     ) {
                                         AppDestination.entries.forEach { dest ->
@@ -179,13 +172,6 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 },
                                                 label = { Text(label) },
-                                                colors = NavigationRailItemDefaults.colors(
-                                                    selectedIconColor = PureWhite,
-                                                    selectedTextColor = accentColor,
-                                                    indicatorColor = accentColor.copy(alpha = 0.24f),
-                                                    unselectedIconColor = SlateTextMuted,
-                                                    unselectedTextColor = SlateTextMuted,
-                                                ),
                                                 modifier = Modifier.testTag(dest.testTag),
                                             )
                                         }
@@ -194,58 +180,75 @@ class MainActivity : ComponentActivity() {
 
                                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                                     when (activeDestination) {
-                                        AppDestination.PREVIEW -> PreviewHomeScreen(
+                                        AppDestination.HOME -> HomeScreen(
                                             uiState = uiState,
-                                            onLaunchFullPreview = { viewModel.setLivePreviewVisible(true) },
+                                            onOpenCreate = { activeDestination = AppDestination.CREATE },
+                                            onOpenEffects = { activeDestination = AppDestination.EFFECTS },
+                                            onOpenLibrary = { activeDestination = AppDestination.LIBRARY },
+                                            onOpenLivePreview = { viewModel.setLivePreviewVisible(true) },
                                             onSelectWallpaper = viewModel::selectWallpaper,
-                                            onReprocessDepth = viewModel::reprocessCurrentWallpaper,
-                                            onOpenCustomize = { activeDestination = AppDestination.STUDIO },
-                                            onOpenWallpapers = { activeDestination = AppDestination.WALLPAPERS },
-                                            onOpenUnlockSecurity = { activeDestination = AppDestination.SECURITY },
+                                            onOpenProject = { proj ->
+                                                viewModel.openProject(proj)
+                                                activeDestination = AppDestination.CREATE
+                                            },
                                         )
 
-                                        AppDestination.WALLPAPERS -> WallpapersScreen(
-                                            wallpapers = uiState.wallpapers,
-                                            selectedWallpaperId = uiState.config.selectedWallpaperId,
-                                            accentColor = accentColor,
-                                            onSelectWallpaper = viewModel::selectWallpaper,
-                                            onImportPhotoUri = viewModel::startGalleryCropImport,
+                                        AppDestination.CREATE -> CreateScreen(
+                                            uiState = uiState,
+                                            onUpdateConfig = { record, fn -> viewModel.updateConfig(record, fn) },
+                                            onUndo = viewModel::undoConfig,
+                                            onRedo = viewModel::redoConfig,
+                                            onImportPhotoUri = { uri -> viewModel.startGalleryCropImport(uri) },
+                                            onCreateCameraUri = viewModel::createCameraCaptureUri,
+                                            onCameraCaptured = viewModel::handleCameraCaptureResult,
                                             onReCropActive = viewModel::startReCropActiveWallpaper,
-                                            onDeleteCustomWallpaper = viewModel::deleteUserWallpaper,
-                                        )
-
-                                        AppDestination.STUDIO -> CustomizeStudioScreen(
-                                            uiState = uiState,
-                                            onUpdateConfig = viewModel::updateConfig,
                                             onReprocessDepth = viewModel::reprocessCurrentWallpaper,
                                             onSaveManualMask = viewModel::saveManualMask,
                                             onResetManualMask = viewModel::resetManualMask,
+                                            onSaveProject = viewModel::saveCurrentAsProject,
+                                            onOpenLivePreview = { viewModel.setLivePreviewVisible(true) },
+                                            onSearchCities = viewModel::searchWeatherCities,
+                                            onSelectCity = viewModel::selectWeatherCity,
+                                            onRefreshWeather = { viewModel.refreshWeather() },
                                         )
 
-                                        AppDestination.SECURITY -> UnlockSecurityScreen(
-                                            config = uiState.config,
-                                            isDeviceKeyguardSecure = uiState.systemStatus.isKeyguardSecure,
-                                            credentialVault = viewModel.credentialVault,
-                                            onUpdateConfig = viewModel::updateConfig,
-                                            onSaveCredential = viewModel::saveCredential,
-                                            onClearAllCredentials = viewModel::clearAllAuthCredentials,
-                                            onMessage = viewModel::emitMessage,
+                                        AppDestination.LIBRARY -> LibraryScreen(
+                                            wallpapers = uiState.wallpapers,
+                                            projects = uiState.projects,
+                                            selectedWallpaperId = uiState.config.selectedWallpaperId,
+                                            onSelectWallpaper = { wp ->
+                                                viewModel.selectWallpaper(wp)
+                                                activeDestination = AppDestination.CREATE
+                                            },
+                                            onImportPhotoUri = { uri -> viewModel.startGalleryCropImport(uri) },
+                                            onCreateCameraUri = viewModel::createCameraCaptureUri,
+                                            onCameraCaptured = viewModel::handleCameraCaptureResult,
+                                            onReCropActive = viewModel::startReCropActiveWallpaper,
+                                            onDeleteCustomWallpaper = viewModel::deleteUserWallpaper,
+                                            onOpenProject = { proj ->
+                                                viewModel.openProject(proj)
+                                                activeDestination = AppDestination.CREATE
+                                            },
+                                            onDuplicateProject = viewModel::duplicateProject,
+                                            onDeleteProject = viewModel::deleteProject,
+                                            onPreviewAndApplyProject = { proj ->
+                                                viewModel.openProject(proj)
+                                                viewModel.setLivePreviewVisible(true)
+                                            },
                                         )
 
-                                        AppDestination.SETTINGS -> SettingsAndAboutScreen(
+                                        AppDestination.EFFECTS -> EffectsScreen(
+                                            uiState = uiState,
+                                            onUpdateConfig = { fn -> viewModel.updateConfig(true, fn) },
+                                        )
+
+                                        AppDestination.SETTINGS -> SettingsScreen(
                                             config = uiState.config,
-                                            integrationStatus = uiState.integrationStatus,
+                                            wallpaperCapabilities = uiState.wallpaperCapabilities,
                                             cacheSizeBytes = uiState.cacheSizeBytes,
-                                            onUpdateConfig = viewModel::updateConfig,
-                                            onToggleCompanion = { enabled ->
-                                                viewModel.toggleCompanionService(this@MainActivity, enabled)
-                                            },
-                                            onRefreshIntegration = {
-                                                viewModel.refreshIntegrationStatus(this@MainActivity)
-                                            },
+                                            onUpdateConfig = { fn -> viewModel.updateConfig(false, fn) },
                                             onClearCache = viewModel::clearDepthCache,
-                                            onResetSettings = viewModel::resetCustomizations,
-                                            onMessage = viewModel::emitMessage,
+                                            onResetSettings = viewModel::resetVisualSettings,
                                         )
                                     }
                                 }
@@ -253,27 +256,23 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Full-screen interactive Live Preview overlay
                     AnimatedVisibility(
                         visible = uiState.showLivePreview,
                         enter = fadeIn(),
                         exit = fadeOut(),
                     ) {
-                        ImmersiveLockScreenHost(
-                            config = uiState.config,
-                            backgroundBitmap = uiState.baseBitmap,
-                            foregroundBitmap = uiState.foregroundBitmap,
-                            depthState = uiState.depthState,
-                            systemStatus = uiState.systemStatus,
-                            credentialVault = viewModel.credentialVault,
-                            onToggleFlashlight = { viewModel.systemStatusMonitor.toggleFlashlight() },
-                            onOpenCamera = { launchCameraSafely() },
-                            onOpenEmergencyDialer = { launchDialerSafely() },
-                            onUnlockComplete = {
-                                viewModel.setLivePreviewVisible(false)
-                                viewModel.emitMessage("Unlocked smoothly")
+                        LivePreviewScreen(
+                            uiState = uiState,
+                            onClose = { viewModel.setLivePreviewVisible(false) },
+                            onApplyWallpaper = { target, includeClock ->
+                                viewModel.applyAsWallpaper(this@MainActivity, target, includeClock)
                             },
-                            onClosePreview = { viewModel.setLivePreviewVisible(false) },
+                            onSaveToGallery = { includeClock ->
+                                viewModel.exportAndSaveToGallery(this@MainActivity, includeClock)
+                            },
+                            onShare = { includeClock ->
+                                viewModel.shareCurrentWallpaper(this@MainActivity, includeClock)
+                            },
                         )
                     }
                 }
@@ -281,30 +280,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        viewModel.systemStatusMonitor.startMonitoring()
-        viewModel.refreshIntegrationStatus(this)
-    }
-
-    override fun onPause() {
-        viewModel.systemStatusMonitor.stopMonitoring()
-        super.onPause()
-    }
-
-    private fun launchCameraSafely() {
-        try {
-            startActivity(viewModel.systemStatusMonitor.buildCameraIntent())
-        } catch (_: Exception) {
-            Toast.makeText(this, "No camera app available.", Toast.LENGTH_SHORT).show()
+    private fun launchShareIntent(uri: Uri) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        runCatching { startActivity(Intent.createChooser(intent, "Share PD Depth Effect Wallpaper")) }
+            .onFailure { viewModel.emitMessage("No app available to share image.") }
     }
 
-    private fun launchDialerSafely() {
-        try {
-            startActivity(Intent(Intent.ACTION_DIAL))
-        } catch (_: Exception) {
-            Toast.makeText(this, "Unable to open dialer.", Toast.LENGTH_SHORT).show()
-        }
+    private fun launchWallpaperChooser(uri: Uri) {
+        val intent = WallpaperHelper.buildSystemChooserIntent(this, uri)
+        runCatching { startActivity(intent) }
+            .onFailure { viewModel.emitMessage("System wallpaper chooser unavailable.") }
     }
 }

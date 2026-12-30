@@ -2,20 +2,18 @@ package com.example
 
 import android.app.Application
 import com.example.data.depth.DepthSegmentationEngine
-import com.example.data.preferences.LockScreenPreferencesRepository
-import com.example.data.security.AuthCredentialVault
+import com.example.data.preferences.DepthPreferencesRepository
 import com.example.data.wallpaper.WallpaperRepository
-import com.example.system.SystemStatusMonitor
+import com.example.data.weather.WeatherRepository
 
 class AppContainer(application: Application) {
-    val preferencesRepository = LockScreenPreferencesRepository(application)
+    val preferencesRepository = DepthPreferencesRepository(application)
     val wallpaperRepository = WallpaperRepository(application, preferencesRepository)
     val depthSegmentationEngine = DepthSegmentationEngine(application, wallpaperRepository)
-    val authCredentialVault = AuthCredentialVault(application)
-    val systemStatusMonitor = SystemStatusMonitor(application)
+    val weatherRepository = WeatherRepository(application)
 }
 
-class PDLockScreenApplication : Application() {
+class PDDepthApplication : Application() {
     lateinit var container: AppContainer
         private set
 

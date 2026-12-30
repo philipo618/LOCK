@@ -1,4 +1,4 @@
-name: PD Lock Screen Debug APK
+name: PD Depth Effect Build & Verify
 
 on:
   push:
@@ -19,8 +19,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-debug-apk:
-    name: Build, Test, Lint & Package Debug APK
+  build-and-verify:
+    name: Build, Test, Lint & Package APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -47,16 +47,11 @@ jobs:
           fi
 
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "Using sdkmanager: $SDK_MANAGER"
-
-          # Accept SDK licenses non-interactively
           yes | "$SDK_MANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
 
-          # Install exact compileSdk 37 platform (supporting dotted or undotted package naming)
           if "$SDK_MANAGER" --sdk_root="$SDK_DIR" "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"; then
             echo "Installed platforms;android-37.0 and build-tools;37.0.0"
           else
-            echo "Retrying with undotted platform ID platforms;android-37..."
             "$SDK_MANAGER" --sdk_root="$SDK_DIR" "platforms;android-37" "build-tools;37.0.0" "platform-tools"
           fi
 
@@ -64,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f "gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            echo "::error::Gradle wrapper files (gradlew / gradle-wrapper.jar) are missing from the repository."
+            echo "::error::Gradle wrapper files are missing from the repository."
             exit 1
           fi
           chmod +x gradlew
@@ -72,9 +67,6 @@ jobs:
       - name: Ensure ephemeral standard Android debug keystore
         run: |
           set -euo pipefail
-          # app/build.gradle.kts references ${rootDir}/debug.keystore for debug builds,
-          # and debug.keystore is intentionally excluded via .gitignore.
-          # Generate a standard non-secret Android Debug keystore only when absent on the runner.
           if [ ! -f "debug.keystore" ]; then
             keytool -genkeypair \
               -keystore debug.keystore \
@@ -86,8 +78,6 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
             echo "Generated ephemeral Android debug keystore for CI signing."
-          else
-            echo "Using existing debug.keystore present in workspace."
           fi
 
       - name: Print build environment information
@@ -100,18 +90,16 @@ jobs:
           VERSION_NAME="$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | cut -d'"' -f2 || echo 'unknown')"
           VERSION_CODE="$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n 1 | awk -F'=' '{print $2}' | tr -d ' ' || echo 'unknown')"
 
-          echo "=== PD Lock Screen Build Info ==="
+          echo "=== PD Depth Effect Build Info ==="
           echo "Project Name:   $PROJECT_NAME"
           echo "Application ID: $APP_ID"
-          echo "Version Name:   $VERSION_NAME"
-          echo "Version Code:   $VERSION_CODE"
-          echo "AGP Version:    $AGP_VERSION"
-          echo "Kotlin Version: $KOTLIN_VERSION"
+          echo "Version:        $VERSION_NAME ($VERSION_CODE)"
+          echo "AGP / Kotlin:   $AGP_VERSION / $KOTLIN_VERSION"
           java -version
           ./gradlew --no-daemon --version
 
           {
-            echo "## Build Information"
+            echo "## PD Depth Effect Build Information"
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Project Name | \`$PROJECT_NAME\` |"
@@ -130,54 +118,74 @@ jobs:
         run: |
           set -euo pipefail
           EXPECTED_APK="app/build/outputs/apk/debug/app-debug.apk"
-          STAGING_DIR="build-artifacts/PD-LOCK-SCREEN-DEBUG"
+          STAGING_DIR="build-artifacts/PD-DEPTH-EFFECT-DEBUG"
 
           if [ ! -f "$EXPECTED_APK" ]; then
             echo "::error::Expected Debug APK not found at $EXPECTED_APK"
-            find app/build/outputs/apk -type f 2>/dev/null || true
             exit 1
           fi
 
           rm -rf "$STAGING_DIR"
           mkdir -p "$STAGING_DIR"
           cp "$EXPECTED_APK" "$STAGING_DIR/app-debug.apk"
-
           (
             cd "$STAGING_DIR"
             sha256sum app-debug.apk > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
           )
 
-          APK_BYTES="$(wc -c < "$STAGING_DIR/app-debug.apk" | tr -d ' ')"
           APK_HUMAN="$(du -h "$STAGING_DIR/app-debug.apk" | cut -f1)"
           APK_SHA256="$(awk '{print $1}' "$STAGING_DIR/SHA256SUMS.txt")"
-
-          echo "=== Artifact Summary ==="
-          echo "APK File:       app-debug.apk"
-          echo "APK Size:       $APK_HUMAN ($APK_BYTES bytes)"
-          echo "SHA-256:        $APK_SHA256"
-
           {
             echo ""
             echo "## Debug APK Artifact"
             echo "- **File:** \`app-debug.apk\`"
-            echo "- **Size:** $APK_HUMAN ($APK_BYTES bytes)"
+            echo "- **Size:** $APK_HUMAN"
             echo "- **SHA-256:** \`$APK_SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: PD-LOCK-SCREEN-DEBUG
-          path: build-artifacts/PD-LOCK-SCREEN-DEBUG/
+          name: PD-DEPTH-EFFECT-DEBUG
+          path: build-artifacts/PD-DEPTH-EFFECT-DEBUG/
           retention-days: 30
           if-no-files-found: error
+
+      - name: Build signed Release APK (when signing secrets are configured)
+        if: ${{ github.event_name != 'pull_request' && env.KEYSTORE_BASE64 != '' && env.STORE_PASSWORD != '' && env.KEY_PASSWORD != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/my-upload-key.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          export KEYSTORE_PATH
+          ./gradlew --no-daemon :app:assembleRelease --stacktrace
+          mkdir -p build-artifacts/PD-DEPTH-EFFECT-RELEASE
+          cp app/build/outputs/apk/release/app-release.apk build-artifacts/PD-DEPTH-EFFECT-RELEASE/app-release.apk
+          (
+            cd build-artifacts/PD-DEPTH-EFFECT-RELEASE
+            sha256sum app-release.apk > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          rm -f "$KEYSTORE_PATH"
+
+      - name: Upload Release APK artifact
+        if: ${{ success() && hashFiles('build-artifacts/PD-DEPTH-EFFECT-RELEASE/app-release.apk') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: PD-DEPTH-EFFECT-RELEASE
+          path: build-artifacts/PD-DEPTH-EFFECT-RELEASE/
+          retention-days: 30
 
       - name: Upload test and lint reports on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: PD-LOCK-SCREEN-DEBUG-DIAGNOSTICS
+          name: PD-DEPTH-EFFECT-DIAGNOSTICS
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/reports/lint-results-debug.html

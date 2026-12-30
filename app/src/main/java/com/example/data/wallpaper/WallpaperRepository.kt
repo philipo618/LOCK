@@ -1,12 +1,15 @@
 package com.example.data.wallpaper
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.depth.BitmapProcessor
 import com.example.data.model.SegmentationMode
 import com.example.data.model.WallpaperItem
-import com.example.data.preferences.LockScreenPreferencesRepository
+import com.example.data.preferences.DepthPreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -19,10 +22,11 @@ import java.util.UUID
 
 class WallpaperRepository(
     private val context: Context,
-    private val preferencesRepository: LockScreenPreferencesRepository,
+    private val preferencesRepository: DepthPreferencesRepository,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val userWallpapersDir = File(context.filesDir, "wallpapers").apply { mkdirs() }
+    private val thumbsDir = File(context.filesDir, "project_thumbs").apply { mkdirs() }
 
     val curatedWallpapers: List<WallpaperItem> = listOf(
         WallpaperItem(
@@ -86,20 +90,26 @@ class WallpaperRepository(
         }
     }
 
+    fun createTempCameraCaptureUri(): Uri {
+        val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+        // Clean stale temporary camera captures
+        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+        val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
     fun takePersistableReadPermission(uri: Uri) {
         try {
             context.contentResolver.takePersistableUriPermission(
                 uri,
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
-        } catch (_: SecurityException) {
-            // Document provider may not support persistable grants; internal local copy guarantees persistence.
         } catch (_: Exception) {
-            // Graceful fallback
+            // Internal copy guarantees persistence even when a provider does not support persistable grants.
         }
     }
 
-    suspend fun loadPreviewBitmapFromUri(uri: Uri, maxDimPx: Int = 1440): android.graphics.Bitmap? =
+    suspend fun loadPreviewBitmapFromUri(uri: Uri, maxDimPx: Int = 1440): Bitmap? =
         withContext(Dispatchers.IO) {
             val tempFile = File(context.cacheDir, "import_preview_tmp.jpg")
             if (!BitmapProcessor.copyUriToInternalFile(context, uri, tempFile)) return@withContext null
@@ -110,7 +120,7 @@ class WallpaperRepository(
 
     suspend fun saveCroppedUserWallpaper(
         sourceUri: Uri?,
-        croppedBitmap: android.graphics.Bitmap,
+        croppedBitmap: Bitmap,
         label: String = "My Photo",
         replaceWallpaperId: String? = null,
     ): WallpaperItem? = withContext(Dispatchers.IO) {
@@ -123,7 +133,7 @@ class WallpaperRepository(
         val tempFile = File(userWallpapersDir, "$id.jpg.tmp")
         val saved = try {
             tempFile.outputStream().use { fos ->
-                croppedBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, fos)
+                croppedBitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)
             }
             if (destFile.exists()) destFile.delete()
             tempFile.renameTo(destFile)
@@ -155,16 +165,38 @@ class WallpaperRepository(
         item
     }
 
+    suspend fun saveProjectThumbnail(projectId: String, bitmap: Bitmap): String? =
+        withContext(Dispatchers.IO) {
+            val file = File(thumbsDir, "${projectId}.jpg")
+            val scaled = Bitmap.createScaledBitmap(bitmap, 270, 540, true)
+            val ok = try {
+                file.outputStream().use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                }
+                true
+            } catch (_: Exception) {
+                false
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+            if (ok) file.absolutePath else null
+        }
+
+    suspend fun deleteProjectThumbnail(path: String?) = withContext(Dispatchers.IO) {
+        if (!path.isNullOrBlank()) {
+            runCatching { File(path).delete() }
+        }
+    }
+
     suspend fun importUserWallpaper(uri: Uri, label: String = "My Photo"): WallpaperItem? =
         withContext(Dispatchers.IO) {
             takePersistableReadPermission(uri)
             val id = "user_${UUID.randomUUID().toString().take(8)}"
             val destFile = File(userWallpapersDir, "$id.jpg")
-            val copied = BitmapProcessor.copyUriToInternalFile(context, uri, destFile)
-            if (!copied) return@withContext null
+            if (!BitmapProcessor.copyUriToInternalFile(context, uri, destFile)) return@withContext null
 
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeFile(destFile.absolutePath, bounds)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(destFile.absolutePath, bounds)
 
             val item = WallpaperItem(
                 id = id,
@@ -182,8 +214,7 @@ class WallpaperRepository(
                 recommendedMode = SegmentationMode.AUTO.name,
             )
             val existing = decodeCustomList(preferencesRepository.customWallpapersJsonFlow.first())
-            val updated = listOf(item) + existing
-            preferencesRepository.saveCustomWallpapersJson(json.encodeToString(updated))
+            preferencesRepository.saveCustomWallpapersJson(json.encodeToString(listOf(item) + existing))
             item
         }
 
@@ -193,7 +224,6 @@ class WallpaperRepository(
         if (target?.localFilePath != null) {
             File(target.localFilePath).delete()
         }
-        // Release persistable URI permission if no other item references it
         val uriStr = target?.sourceUriString
         val remaining = existing.filterNot { it.id == id }
         if (uriStr != null && remaining.none { it.sourceUriString == uriStr }) {
@@ -202,7 +232,8 @@ class WallpaperRepository(
                     Uri.parse(uriStr),
                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
         preferencesRepository.saveCustomWallpapersJson(json.encodeToString(remaining))
     }
@@ -210,9 +241,7 @@ class WallpaperRepository(
     private fun decodeCustomList(raw: String): List<WallpaperItem> {
         return runCatching {
             json.decodeFromString<List<WallpaperItem>>(raw)
-                .filter { item ->
-                    item.localFilePath != null && File(item.localFilePath).exists()
-                }
+                .filter { item -> item.localFilePath != null && File(item.localFilePath).exists() }
         }.getOrDefault(emptyList())
     }
 }

@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.PDLockScreen" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">#060D1B</item>
+    <style name="Theme.PDDepthEffect" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">#050B16</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-    </style>
-    <style name="Theme.PDLockScreen.Overlay" parent="Theme.PDLockScreen">
-        <item name="android:windowFullscreen">true</item>
     </style>
 </resources>

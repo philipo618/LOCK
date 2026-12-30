@@ -1,6 +1,6 @@
 {
-  "name": "PD Lock Screen",
-  "description": "Custom Android lock screen featuring on-device Depth Effect layering, customizable clocks, smooth unlock animations, and local PIN, password, or pattern gates.",
+  "name": "PD Depth Effect",
+  "description": "AI depth wallpaper and 3D scene studio with on-device subject segmentation, layered typography, real-time parallax, optional weather, and direct Android wallpaper application.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -10,9 +10,12 @@ import com.example.data.wallpaper.WallpaperRepository
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.Segmentation
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.resume
@@ -49,8 +52,10 @@ class DepthSegmentationEngine(
         maxSizePx: Int,
         edgeDecontamination: Boolean = true,
         forceReprocess: Boolean = false,
+        onProgress: (stage: String, progress: Float) -> Unit = { _, _ -> },
     ): DepthProcessingState = withContext(Dispatchers.Default) {
         val startMs = System.currentTimeMillis()
+        onProgress("Loading image…", 0.12f)
         val baseBitmap = loadWallpaperBitmap(item, maxSizePx)
             ?: return@withContext DepthProcessingState.Error("Unable to load wallpaper image.")
 
@@ -105,6 +110,8 @@ class DepthSegmentationEngine(
 
             val tryMlKit = mode == SegmentationMode.PORTRAIT_ML || mode == SegmentationMode.AUTO
             if (tryMlKit) {
+                coroutineContext.ensureActive()
+                onProgress("Analyzing subject (ML Kit)…", 0.36f)
                 val mlResult = runMlKitSelfieSegmentation(baseBitmap)
                 if (mlResult != null) {
                     val mlCoverage = computeCoveragePercent(mlResult, threshold)
@@ -117,6 +124,8 @@ class DepthSegmentationEngine(
             }
 
             if (maskFloats == null && mode != SegmentationMode.PORTRAIT_ML) {
+                coroutineContext.ensureActive()
+                onProgress("Running object saliency pass…", 0.56f)
                 val saliency = SaliencySegmenter.extractConfidenceMask(baseBitmap)
                 val salCoverage = computeCoveragePercent(saliency, threshold)
                 if (salCoverage in 5..88) {
@@ -129,11 +138,13 @@ class DepthSegmentationEngine(
             if (maskFloats == null) {
                 baseBitmap.recycle()
                 return@withContext DepthProcessingState.Fallback(
-                    reason = "No clear foreground subject detected. Standard clock applied.",
+                    reason = "No isolated foreground subject detected. Use Refine Mask to paint one manually.",
                     autoClockDark = autoClockDark,
                 )
             }
 
+            coroutineContext.ensureActive()
+            onProgress("Refining edges…", 0.78f)
             val refinedMask = refineAndFeatherMask(
                 confidence = maskFloats,
                 width = baseBitmap.width,
@@ -142,6 +153,7 @@ class DepthSegmentationEngine(
                 featherPx = featherPx,
             )
 
+            onProgress("Building foreground layer…", 0.90f)
             val foregroundCutout = composeForegroundCutout(
                 source = baseBitmap,
                 alphaMask = refinedMask,
@@ -165,13 +177,16 @@ class DepthSegmentationEngine(
                 processingTimeMs = System.currentTimeMillis() - startMs,
                 fromCache = false,
             )
+        } catch (ce: CancellationException) {
+            baseBitmap.recycle()
+            throw ce
         } catch (_: OutOfMemoryError) {
             baseBitmap.recycle()
             DepthProcessingState.Error("Low memory while processing image. Lower resolution in Settings.")
         } catch (_: Exception) {
             baseBitmap.recycle()
             DepthProcessingState.Fallback(
-                reason = "Segmentation could not complete; showing standard clock.",
+                reason = "Segmentation could not complete; showing standard wallpaper. Try Refine Mask.",
                 autoClockDark = autoClockDark,
             )
         }

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "PD Lock Screen"
+rootProject.name = "PD Depth Effect"
 
 include(":app")

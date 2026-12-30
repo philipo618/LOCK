@@ -1,0 +1,241 @@
+package com.example.data.model
+
+import kotlinx.serialization.Serializable
+
+/**
+ * 13 legally distributable Google Fonts bundled locally in res/font/.
+ * No proprietary Apple SF Pro files are distributed.
+ */
+enum class ClockFontFamily(val label: String, val styleNote: String) {
+    INTER("Inter", "SF Pro-style clean sans"),
+    MANROPE("Manrope", "Modern display sans"),
+    NUNITO("Nunito", "Soft rounded sans"),
+    OUTFIT("Outfit", "Geometric depth display"),
+    PLUS_JAKARTA("Jakarta", "Crisp humanist sans"),
+    DM_SANS("DM Sans", "Balanced minimal sans"),
+    MONTSERRAT("Montserrat", "Wide editorial caps"),
+    POPPINS("Poppins", "Friendly bold curves"),
+    SPACE_GROTESK("Space", "Tech architectural"),
+    PLAYFAIR("Playfair", "High-contrast serif"),
+    LORA("Lora", "Warm classic serif"),
+    BEBAS_NEUE("Condensed", "Tall poster numerals"),
+    JETBRAINS_MONO("Mono", "Precision tabular"),
+}
+
+enum class ClockStylePreset(val label: String) {
+    CLASSIC_DEPTH("Classic Depth"),
+    STACKED_BOLD("Stacked Bold"),
+    EDITORIAL_SERIF("Editorial"),
+    MINIMAL_GLASS("Minimal Glass"),
+    SPORT_TALL("Tall Impact"),
+}
+
+enum class ClockAlign(val label: String) {
+    START("Left"),
+    CENTER("Center"),
+    END("Right"),
+}
+
+enum class DateFormatOption(val label: String, val pattern: String) {
+    SHORT_DAY("Mon, Dec 29", "EEE, MMM d"),
+    FULL_DAY("Monday, December 29", "EEEE, MMMM d"),
+    NUMERIC("29 / 12 / 2026", "dd / MM / yyyy"),
+    DAY_FIRST("29 Dec", "d MMM"),
+    DAY_WEEKDAY("Dec 29 · Mon", "MMM d · EEE"),
+}
+
+enum class ClockColorMode(val label: String, val previewHex: Long) {
+    AUTO_CONTRAST("Auto", 0xFFEAF1FF),
+    WHITE("White", 0xFFFFFFFF),
+    BLUSH_ROSE("Blush Pink", 0xFFFFDCE8),
+    ICE_BLUE("Ice Blue", 0xFFCCE7FF),
+    SOFT_GOLD("Warm Gold", 0xFFFFE6B8),
+    MINT_FROST("Mint Frost", 0xFFCCF5E8),
+    ACCENT("Theme Accent", 0xFF2E7DFF),
+    OBSIDIAN("Dark Ink", 0xFF0B162C),
+}
+
+enum class AppThemePalette(val label: String, val accentHex: Long) {
+    DARK_BLUE("Dark Blue", 0xFF2E7DFF),
+    BLUE("Blue", 0xFF3B82F6),
+    BLACK("Black", 0xFF94A3B8),
+    PURE_BLACK("Pure Black", 0xFFFFFFFF),
+    LIGHT("Light", 0xFF2563EB),
+    PURPLE("Purple", 0xFF8B5CF6),
+    TEAL("Teal", 0xFF14B8A6),
+}
+
+enum class AppearanceMode(val label: String) {
+    DARK("Dark"),
+    LIGHT("Light"),
+    SYSTEM("System"),
+}
+
+enum class SegmentationMode(val label: String, val description: String) {
+    AUTO("Automatic", "ML Kit for people with saliency fallback for objects"),
+    PORTRAIT_ML("Person", "On-device ML Kit Selfie Segmentation"),
+    OBJECT_SALIENCY("Object", "Color & contrast extraction for flowers, pets, cars"),
+}
+
+enum class SceneEffectMode(val label: String, val description: String) {
+    STATIC("Static Scene", "Crisp layered wallpaper with no motion"),
+    SUBTLE_PARALLAX("Subtle Parallax", "Gentle foreground, clock & backdrop separation"),
+    DYNAMIC_3D("Dynamic 3D Scene", "Perspective tilt and layered camera depth"),
+}
+
+enum class AspectRatioPreset(val label: String, val ratioWidth: Float, val ratioHeight: Float) {
+    DEVICE("Device", 0f, 0f),
+    TALL_9_195("9:19.5", 9f, 19.5f),
+    MODERN_9_18("9:18", 9f, 18f),
+    CLASSIC_9_16("9:16", 9f, 16f),
+    PORTRAIT_3_4("3:4", 3f, 4f),
+}
+
+enum class ExportQuality(val label: String, val maxHeightPx: Int, val jpegQuality: Int) {
+    BALANCED("Balanced (1080p)", 1920, 90),
+    HIGH("High (1440p)", 2560, 94),
+    ULTRA("Ultra (4K)", 3200, 97),
+}
+
+enum class WallpaperTarget(val label: String) {
+    HOME("Home Screen"),
+    LOCK("Lock Screen"),
+    BOTH("Both Screens"),
+}
+
+data class WallpaperCapabilities(
+    val isSupported: Boolean,
+    val isSetAllowed: Boolean,
+    val supportsSeparateLockScreen: Boolean,
+)
+
+sealed interface WallpaperApplyResult {
+    data class Success(val target: WallpaperTarget, val message: String) : WallpaperApplyResult
+    data class FallbackChooserNeeded(val reason: String) : WallpaperApplyResult
+    data class Failure(val reason: String) : WallpaperApplyResult
+}
+
+@Serializable
+data class WallpaperItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val isBundled: Boolean,
+    val drawableName: String? = null,
+    val localFilePath: String? = null,
+    val sourceUriString: String? = null,
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
+    val recommendedMode: String = SegmentationMode.AUTO.name,
+    val defaultClockYOffset: Float = 0.0f,
+    val defaultSubjectScale: Float = 1.0f,
+    val defaultClockSizeSp: Float = 112f,
+)
+
+@Serializable
+data class WeatherSnapshot(
+    val cityName: String,
+    val temperatureC: Double,
+    val weatherCode: Int,
+    val conditionLabel: String,
+    val updatedAtEpochMs: Long,
+    val isError: Boolean = false,
+    val errorMessage: String? = null,
+) {
+    fun isStale(nowMs: Long = System.currentTimeMillis()): Boolean {
+        return (nowMs - updatedAtEpochMs) > 90L * 60L * 1000L // > 90 mins
+    }
+}
+
+@Serializable
+data class CitySuggestion(
+    val name: String,
+    val country: String,
+    val admin1: String = "",
+    val latitude: Double,
+    val longitude: Double,
+) {
+    val displayLabel: String
+        get() = listOf(name, admin1, country).filter { it.isNotBlank() }.joinToString(", ")
+}
+
+@Serializable
+data class DepthConfig(
+    val selectedWallpaperId: String = "builtin_woman",
+    val depthEffectEnabled: Boolean = true,
+    val segmentationMode: SegmentationMode = SegmentationMode.AUTO,
+    val maskThreshold: Float = 0.48f,
+    val edgeFeatherPx: Float = 3.0f,
+    val edgeDecontamination: Boolean = true,
+    val subjectScale: Float = 1.0f,
+    val subjectOffsetX: Float = 0f,
+    val subjectOffsetY: Float = 0f,
+    // Clock typography
+    val clockStyle: ClockStylePreset = ClockStylePreset.CLASSIC_DEPTH,
+    val clockFont: ClockFontFamily = ClockFontFamily.INTER,
+    val clockSizeSp: Float = 116f,
+    val clockWeightValue: Int = 700,
+    val clockOffsetX: Float = 0f,
+    val clockOffsetY: Float = -0.02f,
+    val clockOpacity: Float = 0.90f,
+    val clockLetterSpacingSp: Float = -2.0f,
+    val clockWidthScale: Float = 1.0f,
+    val clockLineHeightFactor: Float = 0.86f,
+    val clockAlign: ClockAlign = ClockAlign.CENTER,
+    val clockColorMode: ClockColorMode = ClockColorMode.WHITE,
+    val use24HourFormat: Boolean = true,
+    val showSeconds: Boolean = false,
+    val showDate: Boolean = true,
+    val dateFormat: DateFormatOption = DateFormatOption.SHORT_DAY,
+    // Optional weather & caption
+    val showWeatherWidget: Boolean = false,
+    val weatherCityLabel: String = "",
+    val weatherLat: Double = 0.0,
+    val weatherLon: Double = 0.0,
+    val showCaptionTag: Boolean = false,
+    val captionText: String = "",
+    // Photo & background adjustments
+    val backgroundBlurRadius: Float = 0f,
+    val backgroundDimAlpha: Float = 0.06f,
+    val bgBrightness: Float = 0f, // -0.5..0.5
+    val bgContrast: Float = 1.0f, // 0.6..1.6
+    val bgSaturation: Float = 1.0f, // 0.0..1.8
+    val bgTemperature: Float = 0f, // -1.0 cool .. +1.0 warm
+    // Scene Effect (3D / Parallax)
+    val sceneEffectMode: SceneEffectMode = SceneEffectMode.SUBTLE_PARALLAX,
+    val sceneIntensity: Float = 0.6f, // 0f..1f
+    val sceneTiltEnabled: Boolean = true,
+    val respectReducedMotion: Boolean = true,
+    // Theme & Processing
+    val themePalette: AppThemePalette = AppThemePalette.DARK_BLUE,
+    val appearanceMode: AppearanceMode = AppearanceMode.DARK,
+    val exportQuality: ExportQuality = ExportQuality.HIGH,
+    val maxProcessingSizePx: Int = 1080,
+)
+
+@Serializable
+data class DepthProject(
+    val id: String,
+    val name: String,
+    val wallpaperId: String,
+    val createdAtEpochMs: Long,
+    val thumbnailPath: String? = null,
+    val config: DepthConfig,
+)
+
+sealed interface DepthProcessingState {
+    data object Idle : DepthProcessingState
+    data class Processing(val stageLabel: String, val progress: Float = 0.25f) : DepthProcessingState
+    data class Ready(
+        val wallpaperId: String,
+        val foregroundMaskPath: String?,
+        val engineUsed: String,
+        val coveragePercent: Int,
+        val autoClockDark: Boolean,
+        val hasManualEdits: Boolean,
+        val processingTimeMs: Long = 0L,
+        val fromCache: Boolean = false,
+    ) : DepthProcessingState
+    data class Fallback(val reason: String, val autoClockDark: Boolean) : DepthProcessingState
+    data class Error(val message: String) : DepthProcessingState
+}
