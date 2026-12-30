@@ -36,18 +36,15 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridOn
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.OpenWith
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -64,27 +61,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.model.AspectRatioPreset
 import com.example.data.model.CitySuggestion
 import com.example.data.model.DepthConfig
 import com.example.data.model.DepthProcessingState
+import com.example.system.LockScreenHardwareActions
+import com.example.system.rememberHardwareTorchState
 import com.example.ui.components.MaskTouchUpDialog
 import com.example.ui.components.PhoneDevicePreviewFrame
 import com.example.ui.components.PreviewEditTarget
 import com.example.ui.theme.EmeraldStatus
 import com.example.ui.viewmodel.MainUiState
 
-private val STUDIO_TABS = listOf("Clock", "Image", "Depth", "Scene", "Fonts", "Adjust")
+private val STUDIO_TABS = listOf("Clock", "Image", "Depth", "Scene")
 
 @Composable
 fun CreateScreen(
     uiState: MainUiState,
     onNavigateBack: () -> Unit,
+    onOpenFonts: () -> Unit,
     onUpdateConfig: (Boolean, (DepthConfig) -> DepthConfig) -> Unit,
     onOverlapChanged: (Int, Boolean) -> Unit,
     onUndo: () -> Unit,
@@ -101,10 +101,12 @@ fun CreateScreen(
     onSearchCities: (String) -> Unit,
     onSelectCity: (CitySuggestion) -> Unit,
     onRefreshWeather: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onNavigateBack)
 
+    val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val cfg = uiState.config
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -113,6 +115,8 @@ fun CreateScreen(
     var showSaveDialog by remember { mutableStateOf(false) }
     var projectNameInput by remember { mutableStateOf("") }
     var cityQuery by remember { mutableStateOf("") }
+
+    val (isTorchOn, hasFlash) = rememberHardwareTorchState()
 
     val openDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -146,22 +150,41 @@ fun CreateScreen(
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
-            title = { Text("Save Creation") },
+            title = { Text("Save & Apply") },
             text = {
-                OutlinedTextField(
-                    value = projectNameInput,
-                    onValueChange = { projectNameInput = it.take(28) },
-                    singleLine = true,
-                    label = { Text("Project name") },
-                    placeholder = { Text(uiState.activeWallpaper?.title ?: "My Depth Wallpaper") },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = projectNameInput,
+                        onValueChange = { projectNameInput = it.take(28) },
+                        singleLine = true,
+                        label = { Text("Creation name") },
+                        placeholder = { Text(uiState.activeWallpaper?.title ?: "My Depth Wallpaper") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showSaveDialog = false
+                            onOpenLivePreview()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Full Preview & Apply Wallpaper")
+                    }
+                }
             },
             confirmButton = {
                 Button(onClick = {
                     showSaveDialog = false
                     onSaveProject(projectNameInput)
                     projectNameInput = ""
-                }) { Text("Save") }
+                }) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Save Project")
+                }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveDialog = false }) { Text("Cancel") }
@@ -170,228 +193,226 @@ fun CreateScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // ── Compact Studio Header Toolbar ──────────────────────────────────────
+        // ── Clean Header matching Reference Panel 3: ← Customize | Undo/Redo | Save ──
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("create_back_button")) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = uiState.activeWallpaper?.title ?: "Create Studio",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = cs.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = uiState.targetMetrics.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
+            Text(
+                text = "Customize",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = cs.onBackground,
+                modifier = Modifier.weight(1f),
+            )
             IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.testTag("create_undo_button")) {
                 Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
             }
             IconButton(onClick = onRedo, enabled = uiState.canRedo, modifier = Modifier.testTag("create_redo_button")) {
                 Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
             }
-            IconButton(onClick = { showSaveDialog = true }, modifier = Modifier.testTag("create_save_project_button")) {
-                Icon(Icons.Rounded.BookmarkAdd, contentDescription = "Save project")
-            }
-            IconButton(onClick = onOpenLivePreview, modifier = Modifier.testTag("create_preview_button")) {
-                Icon(Icons.Rounded.Fullscreen, contentDescription = "Full preview and apply")
+            Spacer(modifier = Modifier.width(4.dp))
+            Button(
+                onClick = { showSaveDialog = true },
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                modifier = Modifier.height(40.dp).testTag("create_save_project_button"),
+            ) {
+                Text("Save", fontWeight = FontWeight.SemiBold)
             }
         }
 
-        // ── Realistic Portrait Smartphone Device Preview Stage ─────────────────
-        Surface(
-            color = cs.surfaceVariant.copy(alpha = 0.50f),
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, cs.outlineVariant),
+        // ── Centered Realistic Portrait Phone Frame + iPhone Torch/Camera ──────
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 16.dp),
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(292.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
-                Row(
+                Spacer(modifier = Modifier.width(52.dp))
+
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(276.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Spacer(modifier = Modifier.width(56.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PhoneDevicePreviewFrame(
-                            targetMetrics = uiState.targetMetrics,
-                            config = cfg,
-                            backgroundBitmap = uiState.baseBitmap,
-                            foregroundBitmap = uiState.foregroundBitmap,
-                            autoClockDark = autoDark,
-                            weather = uiState.weather,
-                            enableAmbientMotion = false,
-                            showClockOverlay = true,
-                            showSafeAreaGuides = cfg.showSafeAreaGuides,
-                            showCameraCutout = true,
-                            editTarget = gestureTarget,
-                            onUpdateConfig = onUpdateConfig,
-                            onOverlapChanged = onOverlapChanged,
-                            modifier = Modifier.fillMaxHeight(),
-                        )
-                    }
-
-                    // Slim vertical studio action rail beside the portrait phone frame
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(56.dp),
-                    ) {
-                        VerticalToolButton(
-                            icon = Icons.Rounded.AddPhotoAlternate,
-                            label = "Gallery",
-                            active = false,
-                            onClick = { openDocLauncher.launch(arrayOf("image/*")) },
-                        )
-                        VerticalToolButton(
-                            icon = Icons.Rounded.CameraAlt,
-                            label = "Camera",
-                            active = false,
-                            onClick = { cameraLauncher.launch(onCreateCameraUri()) },
-                        )
-                        VerticalToolButton(
-                            icon = Icons.Rounded.Crop,
-                            label = "Crop",
-                            active = false,
-                            onClick = onReCropActive,
-                        )
-                        VerticalToolButton(
-                            icon = Icons.Rounded.Brush,
-                            label = "Mask",
-                            active = false,
-                            onClick = { if (uiState.baseBitmap != null) showMaskEditor = true },
-                        )
-                        VerticalToolButton(
-                            icon = Icons.Rounded.GridOn,
-                            label = "Guides",
-                            active = cfg.showSafeAreaGuides,
-                            onClick = { onUpdateConfig(false) { it.copy(showSafeAreaGuides = !it.showSafeAreaGuides) } },
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Honest depth overlap status badge
-                val (badgeText, badgeDotColor) = when {
-                    !cfg.depthEffectEnabled -> "Depth off · flat clock" to cs.onSurfaceVariant
-                    uiState.depthState is DepthProcessingState.Processing -> "Analyzing subject mask…" to cs.primary
-                    !uiState.hasValidForegroundMask -> "No mask · standard clock" to Color(0xFFF59E0B)
-                    uiState.clockOverlapPercent > 0 -> "Clock behind subject · ${uiState.clockOverlapPercent}% overlap" to EmeraldStatus
-                    else -> "Mask active · clock clear" to EmeraldStatus
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(badgeDotColor)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    PhoneDevicePreviewFrame(
+                        targetMetrics = uiState.targetMetrics,
+                        config = cfg,
+                        backgroundBitmap = uiState.baseBitmap,
+                        foregroundBitmap = uiState.foregroundBitmap,
+                        autoClockDark = autoDark,
+                        weather = uiState.weather,
+                        enableAmbientMotion = false,
+                        showClockOverlay = true,
+                        showSafeAreaGuides = cfg.showSafeAreaGuides,
+                        showCameraCutout = true,
+                        showLockScreenShortcuts = cfg.showLockScreenShortcuts,
+                        isTorchOn = isTorchOn,
+                        onToggleTorch = {
+                            if (!hasFlash) {
+                                onShowMessage("Flashlight unavailable on this device.")
+                            } else {
+                                val ok = LockScreenHardwareActions.setTorchEnabled(context, !isTorchOn)
+                                if (!ok) onShowMessage("Unable to toggle flashlight right now.")
+                            }
+                        },
+                        onOpenCamera = {
+                            val opened = LockScreenHardwareActions.launchSystemCamera(context)
+                            if (!opened) {
+                                cameraLauncher.launch(onCreateCameraUri())
+                            }
+                        },
+                        editTarget = gestureTarget,
+                        onUpdateConfig = onUpdateConfig,
+                        onOverlapChanged = onOverlapChanged,
+                        modifier = Modifier.fillMaxHeight(),
                     )
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Gesture target selector + quick aspect ratio chips
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                // Minimalist right tool rail
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(52.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OpenWith,
-                        contentDescription = "Drag and pinch target",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                    StudioRailButton(
+                        icon = Icons.Rounded.AddPhotoAlternate,
+                        label = "Gallery",
+                        active = false,
+                        onClick = { openDocLauncher.launch(arrayOf("image/*")) },
                     )
-                    PreviewEditTarget.entries.forEach { target ->
-                        val icon = when (target) {
-                            PreviewEditTarget.BACKGROUND -> Icons.Rounded.Wallpaper
-                            PreviewEditTarget.FOREGROUND -> Icons.Rounded.Layers
-                            PreviewEditTarget.CLOCK -> Icons.Rounded.Schedule
-                        }
-                        FilterChip(
-                            selected = gestureTarget == target,
-                            onClick = { gestureTarget = target },
-                            leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                            label = { Text(target.label, fontSize = 11.sp) },
-                            modifier = Modifier.testTag("gesture_target_${target.name.lowercase()}"),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    AspectRatioPreset.entries.forEach { ratio ->
-                        FilterChip(
-                            selected = cfg.targetAspectRatio == ratio,
-                            onClick = { onUpdateConfig(true) { it.copy(targetAspectRatio = ratio) } },
-                            label = { Text(ratio.label, fontSize = 11.sp) },
-                        )
-                    }
+                    StudioRailButton(
+                        icon = Icons.Rounded.CameraAlt,
+                        label = "Camera",
+                        active = false,
+                        onClick = { cameraLauncher.launch(onCreateCameraUri()) },
+                    )
+                    StudioRailButton(
+                        icon = Icons.Rounded.Crop,
+                        label = "Crop",
+                        active = false,
+                        onClick = onReCropActive,
+                    )
+                    StudioRailButton(
+                        icon = Icons.Rounded.Brush,
+                        label = "Mask",
+                        active = false,
+                        onClick = { if (uiState.baseBitmap != null) showMaskEditor = true },
+                    )
+                    StudioRailButton(
+                        icon = Icons.Rounded.GridOn,
+                        label = "Guides",
+                        active = cfg.showSafeAreaGuides,
+                        onClick = { onUpdateConfig(false) { it.copy(showSafeAreaGuides = !it.showSafeAreaGuides) } },
+                    )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Subtle dot indicator + honest depth status line
+            val (badgeText, badgeDotColor) = when {
+                !cfg.depthEffectEnabled -> "Depth off · flat clock" to cs.onSurfaceVariant
+                uiState.depthState is DepthProcessingState.Processing -> "Analyzing subject mask…" to cs.primary
+                !uiState.hasValidForegroundMask -> "No mask · standard clock" to Color(0xFFF59E0B)
+                uiState.clockOverlapPercent > 0 -> "Overlap ${uiState.clockOverlapPercent}% · ${uiState.targetMetrics.label}" to EmeraldStatus
+                else -> "Mask ready · ${uiState.targetMetrics.label}" to EmeraldStatus
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(badgeDotColor))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Gesture target pills: BG / Subject / Clock + Full Preview
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                PreviewEditTarget.entries.forEach { target ->
+                    FilterChip(
+                        selected = gestureTarget == target,
+                        onClick = { gestureTarget = target },
+                        shape = RoundedCornerShape(50),
+                        label = { Text(target.label, fontSize = 11.sp) },
+                        modifier = Modifier.testTag("gesture_target_${target.name.lowercase()}"),
+                    )
+                }
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenLivePreview,
+                    shape = RoundedCornerShape(50),
+                    leadingIcon = { Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                    label = { Text("Preview", fontSize = 11.sp) },
+                    modifier = Modifier.testTag("create_preview_button"),
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // ── 6 Non-Destructive Editor Tabs ──────────────────────────────────────
-        PrimaryScrollableTabRow(
+        // ── Clean 4-Tab Underline Row matching Reference Panel 3 ───────────────
+        PrimaryTabRow(
             selectedTabIndex = selectedTab,
-            edgePadding = 12.dp,
+            containerColor = cs.background,
         ) {
             STUDIO_TABS.forEachIndexed { idx, title ->
                 Tab(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
-                    text = { Text(title, fontWeight = FontWeight.SemiBold) },
+                    text = {
+                        Text(
+                            title,
+                            fontWeight = if (selectedTab == idx) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    },
                     modifier = Modifier.testTag("create_tab_${title.lowercase()}"),
                 )
             }
         }
 
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             item(key = selectedTab) {
                 when (selectedTab) {
-                    0 -> ClockTabContent(cfg = cfg, onUpdateConfig = onUpdateConfig)
+                    0 -> ClockTabContent(
+                        uiState = uiState,
+                        cityQuery = cityQuery,
+                        onCityQueryChange = { cityQuery = it },
+                        onUpdateConfig = onUpdateConfig,
+                        onOpenAllFonts = onOpenFonts,
+                        onSearchCities = onSearchCities,
+                        onSelectCity = onSelectCity,
+                        onRefreshWeather = onRefreshWeather,
+                    )
                     1 -> ImageTabContent(
                         cfg = cfg,
                         onUpdateConfig = onUpdateConfig,
@@ -405,16 +426,9 @@ fun CreateScreen(
                         onReprocessDepth = onReprocessDepth,
                         onOpenMaskEditor = { if (uiState.baseBitmap != null) showMaskEditor = true },
                     )
-                    3 -> SceneTabContent(cfg = cfg, onUpdateConfig = onUpdateConfig)
-                    4 -> FontsTabContent(cfg = cfg, onUpdateConfig = onUpdateConfig)
-                    else -> AdjustTabContent(
-                        uiState = uiState,
-                        cityQuery = cityQuery,
-                        onCityQueryChange = { cityQuery = it },
+                    else -> SceneTabContent(
+                        cfg = cfg,
                         onUpdateConfig = onUpdateConfig,
-                        onSearchCities = onSearchCities,
-                        onSelectCity = onSelectCity,
-                        onRefreshWeather = onRefreshWeather,
                     )
                 }
             }
@@ -423,7 +437,7 @@ fun CreateScreen(
 }
 
 @Composable
-private fun VerticalToolButton(
+private fun StudioRailButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
@@ -432,31 +446,20 @@ private fun VerticalToolButton(
     val cs = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (active) cs.primary.copy(alpha = 0.22f) else cs.surface,
+        color = if (active) cs.primary.copy(alpha = 0.16f) else cs.surface,
         border = BorderStroke(1.dp, if (active) cs.primary else cs.outlineVariant),
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(48.dp)
+            .size(44.dp)
             .clickable(onClick = onClick)
             .testTag("studio_tool_${label.lowercase()}"),
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.fillMaxSize(),
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) cs.primary else cs.onSurface,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                fontSize = 9.sp,
-                lineHeight = 10.sp,
-                color = if (active) cs.primary else cs.onSurfaceVariant,
-                maxLines = 1,
+                modifier = Modifier.size(19.dp),
             )
         }
     }

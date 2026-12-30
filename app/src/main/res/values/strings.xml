@@ -4,7 +4,8 @@
 
     <!-- Navigation -->
     <string name="nav_home">Home</string>
-    <string name="nav_create">Create</string>
+    <string name="nav_gallery">Gallery</string>
+    <string name="nav_create">Customize</string>
     <string name="nav_wallpapers">Library</string>
     <string name="nav_effects">Effects</string>
     <string name="nav_settings">Settings</string>

@@ -6,20 +6,27 @@ import kotlinx.serialization.Serializable
  * 13 legally distributable Google Fonts bundled locally in res/font/.
  * No proprietary Apple SF Pro files are distributed.
  */
-enum class ClockFontFamily(val label: String, val styleNote: String) {
-    INTER("Inter", "SF Pro-style clean sans"),
-    MANROPE("Manrope", "Modern display sans"),
-    NUNITO("Nunito", "Soft rounded sans"),
-    OUTFIT("Outfit", "Geometric depth display"),
-    PLUS_JAKARTA("Jakarta", "Crisp humanist sans"),
-    DM_SANS("DM Sans", "Balanced minimal sans"),
-    MONTSERRAT("Montserrat", "Wide editorial caps"),
-    POPPINS("Poppins", "Friendly bold curves"),
-    SPACE_GROTESK("Space", "Tech architectural"),
-    PLAYFAIR("Playfair", "High-contrast serif"),
-    LORA("Lora", "Warm classic serif"),
-    BEBAS_NEUE("Condensed", "Tall poster numerals"),
-    JETBRAINS_MONO("Mono", "Precision tabular"),
+enum class FontCategory(val label: String) {
+    ALL("All"),
+    MODERN("Modern"),
+    CLASSIC("Classic"),
+    ELEGANT("Elegant"),
+}
+
+enum class ClockFontFamily(val label: String, val styleNote: String, val category: FontCategory) {
+    INTER("Inter", "SF Pro-style clean sans", FontCategory.MODERN),
+    MANROPE("Manrope", "Modern display sans", FontCategory.MODERN),
+    NUNITO("Nunito", "Soft rounded sans", FontCategory.MODERN),
+    OUTFIT("Outfit", "Geometric depth display", FontCategory.MODERN),
+    PLUS_JAKARTA("Jakarta", "Crisp humanist sans", FontCategory.MODERN),
+    DM_SANS("DM Sans", "Balanced minimal sans", FontCategory.MODERN),
+    MONTSERRAT("Montserrat", "Wide editorial caps", FontCategory.CLASSIC),
+    POPPINS("Poppins", "Friendly bold curves", FontCategory.MODERN),
+    SPACE_GROTESK("Space", "Tech architectural", FontCategory.CLASSIC),
+    PLAYFAIR("Playfair", "High-contrast serif", FontCategory.ELEGANT),
+    LORA("Lora", "Warm classic serif", FontCategory.ELEGANT),
+    BEBAS_NEUE("Condensed", "Tall poster numerals", FontCategory.CLASSIC),
+    JETBRAINS_MONO("Mono", "Precision tabular", FontCategory.CLASSIC),
 }
 
 enum class ClockStylePreset(val label: String) {
@@ -56,13 +63,15 @@ enum class ClockColorMode(val label: String, val previewHex: Long) {
 }
 
 enum class AppThemePalette(val label: String, val accentHex: Long) {
-    DARK_BLUE("Dark Blue", 0xFF2E7DFF),
-    BLUE("Blue", 0xFF3B82F6),
-    BLACK("Black", 0xFF94A3B8),
-    PURE_BLACK("Pure Black", 0xFFFFFFFF),
-    LIGHT("Light", 0xFF2563EB),
+    BLUE("Blue", 0xFF2185FF),
+    DARK_BLUE("Dark Blue", 0xFF1E3A8A),
     PURPLE("Purple", 0xFF8B5CF6),
-    TEAL("Teal", 0xFF14B8A6),
+    RED("Red", 0xFFEF3E4A),
+    GREEN("Green", 0xFF16A34A),
+    TEAL("Teal", 0xFF0D9488),
+    BLACK("Black", 0xFF111827),
+    PURE_BLACK("Pure Black", 0xFFFFFFFF),
+    LIGHT("Light", 0xFFE6EDF8),
 }
 
 enum class AppearanceMode(val label: String) {
@@ -217,8 +226,11 @@ data class DepthConfig(
     val sceneIntensity: Float = 0.6f, // 0f..1f
     val sceneTiltEnabled: Boolean = true,
     val respectReducedMotion: Boolean = true,
+    // Preview shortcuts & favorites
+    val showLockScreenShortcuts: Boolean = true,
+    val favoriteWallpaperIds: Set<String> = emptySet(),
     // Theme & Processing
-    val themePalette: AppThemePalette = AppThemePalette.DARK_BLUE,
+    val themePalette: AppThemePalette = AppThemePalette.BLUE,
     val appearanceMode: AppearanceMode = AppearanceMode.DARK,
     val exportQuality: ExportQuality = ExportQuality.HIGH,
     val maxProcessingSizePx: Int = 1080,

@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,25 +23,44 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,13 +76,23 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.DepthProject
 import com.example.data.model.WallpaperItem
+import com.example.ui.theme.PdCrimson
 import java.io.File
+
+private enum class GalleryFilter(val label: String) {
+    ALL("All"),
+    DEPTH("Depth"),
+    SCENE("Scene"),
+    FAVORITES("Favorites"),
+}
 
 @Composable
 fun LibraryScreen(
     wallpapers: List<WallpaperItem>,
     projects: List<DepthProject>,
     selectedWallpaperId: String,
+    favoriteWallpaperIds: Set<String>,
+    onToggleFavorite: (String) -> Unit,
     onSelectWallpaper: (WallpaperItem) -> Unit,
     onImportPhotoUri: (Uri) -> Unit,
     onCreateCameraUri: () -> Uri,
@@ -76,6 +106,11 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    var activeFilter by remember { mutableStateOf(GalleryFilter.ALL) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showCreateChooser by remember { mutableStateOf(false) }
 
     val openDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -86,179 +121,274 @@ fun LibraryScreen(
         onResult = { success -> onCameraCaptured(success) },
     )
 
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = modifier.fillMaxSize(),
-    ) {
-        item {
-            Column {
-                Text("My Wallpapers", style = MaterialTheme.typography.headlineLarge, color = cs.onBackground)
+    val filteredWallpapers = remember(wallpapers, activeFilter, searchQuery, favoriteWallpaperIds) {
+        wallpapers.filter { wp ->
+            val matchesQuery = searchQuery.isBlank() ||
+                wp.title.contains(searchQuery, ignoreCase = true) ||
+                wp.subtitle.contains(searchQuery, ignoreCase = true)
+            val matchesFilter = when (activeFilter) {
+                GalleryFilter.ALL -> true
+                GalleryFilter.DEPTH -> wp.recommendedMode == "PORTRAIT_ML" || wp.recommendedMode == "AUTO"
+                GalleryFilter.SCENE -> wp.recommendedMode == "OBJECT_SALIENCY" || wp.recommendedMode == "AUTO"
+                GalleryFilter.FAVORITES -> wp.id in favoriteWallpaperIds
+            }
+            matchesQuery && matchesFilter
+        }
+    }
+
+    val filteredProjects = remember(projects, searchQuery) {
+        if (searchQuery.isBlank()) projects
+        else projects.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    }
+
+    if (showCreateChooser) {
+        AlertDialog(
+            onDismissRequest = { showCreateChooser = false },
+            title = { Text("Create New Wallpaper") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Choose a portrait photo from your gallery or capture a new shot with your camera.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {
+                            showCreateChooser = false
+                            openDocLauncher.launch(arrayOf("image/*"))
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Import from Gallery")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showCreateChooser = false
+                            cameraLauncher.launch(onCreateCameraUri())
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Take Photo with Camera")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCreateChooser = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // ── Header Bar matching Reference Panel 2 ──────────────────────────────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    placeholder = { Text("Search wallpapers…") },
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            searchQuery = ""
+                            searchOpen = false
+                        }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close search")
+                        }
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f).testTag("library_search_input"),
+                )
+            } else {
                 Text(
-                    "Import photos, manage saved depth creations, and apply anytime.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
+                    text = "My Wallpapers",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { searchOpen = true }, modifier = Modifier.testTag("library_search_button")) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Search wallpapers")
+                }
+            }
+            Box {
+                IconButton(onClick = { showOverflowMenu = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                }
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Import from Gallery") },
+                        leadingIcon = { Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null) },
+                        onClick = {
+                            showOverflowMenu = false
+                            openDocLauncher.launch(arrayOf("image/*"))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Take Photo") },
+                        leadingIcon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
+                        onClick = {
+                            showOverflowMenu = false
+                            cameraLauncher.launch(onCreateCameraUri())
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Crop Active Photo") },
+                        leadingIcon = { Icon(Icons.Rounded.Crop, contentDescription = null) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onReCropActive()
+                        },
+                    )
+                }
+            }
+        }
+
+        // ── Pill Filter Chips: All / Depth / Scene / Favorites ─────────────────
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            GalleryFilter.entries.forEach { filter ->
+                val selected = activeFilter == filter
+                FilterChip(
+                    selected = selected,
+                    onClick = { activeFilter = filter },
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = cs.primary,
+                        selectedLabelColor = cs.onPrimary,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = cs.outlineVariant,
+                    ),
+                    label = { Text(filter.label, fontWeight = FontWeight.Medium) },
+                    modifier = Modifier.testTag("gallery_filter_${filter.name.lowercase()}"),
                 )
             }
         }
 
-        // Import & Camera Action Row
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = { openDocLauncher.launch(arrayOf("image/*")) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1.2f).height(48.dp).testTag("library_import_button"),
-                ) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Gallery", fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(
-                    onClick = {
-                        val uri = onCreateCameraUri()
-                        cameraLauncher.launch(uri)
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("library_camera_button"),
-                ) {
-                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Camera")
-                }
-                OutlinedButton(
-                    onClick = onReCropActive,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(48.dp).testTag("library_crop_button"),
-                ) {
-                    Icon(Icons.Rounded.Crop, contentDescription = "Crop active photo", modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
-        // Saved Projects Section
-        item {
-            Text(
-                text = "Saved Creations (${projects.size})",
-                style = MaterialTheme.typography.titleMedium,
-                color = cs.onBackground,
-            )
-            if (projects.isEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = cs.surfaceVariant,
-                    border = BorderStroke(1.dp, cs.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(22.dp),
+        // ── Main Content Grid ──────────────────────────────────────────────────
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            if (filteredWallpapers.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cs.surface,
+                        border = BorderStroke(1.dp, cs.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = cs.primary, modifier = Modifier.size(30.dp))
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text("No saved projects yet", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                        Text(
-                            "Style a wallpaper in Create and tap Save to keep editable copies here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (activeFilter == GalleryFilter.FAVORITES) Icons.Rounded.FavoriteBorder else Icons.Rounded.Wallpaper,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = if (activeFilter == GalleryFilter.FAVORITES) "No favorites yet" else "No matching wallpapers",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurface,
+                            )
+                            Text(
+                                text = if (activeFilter == GalleryFilter.FAVORITES) "Tap the heart icon on any wallpaper to save it here."
+                                else "Try a different filter or import your own photo.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             } else {
-                Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(projects, key = { it.id }) { proj ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = cs.surfaceVariant,
-                            border = BorderStroke(1.dp, cs.outlineVariant),
-                            modifier = Modifier.width(168.dp),
-                        ) {
-                            Column {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(210.dp)
-                                        .background(cs.surface)
-                                        .clickable { onPreviewAndApplyProject(proj) }
-                                ) {
-                                    if (!proj.thumbnailPath.isNullOrBlank() && File(proj.thumbnailPath).exists()) {
-                                        AsyncImage(
-                                            model = File(proj.thumbnailPath),
-                                            contentDescription = proj.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Rounded.Wallpaper,
-                                            contentDescription = null,
-                                            tint = cs.onSurfaceVariant,
-                                            modifier = Modifier.align(Alignment.Center),
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                                    Text(
-                                        text = proj.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = cs.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${proj.config.clockFont.label} · ${proj.config.sceneEffectMode.label}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                        IconButton(onClick = { onOpenProject(proj) }) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit project", modifier = Modifier.size(18.dp))
-                                        }
-                                        IconButton(onClick = { onDuplicateProject(proj) }) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate project", modifier = Modifier.size(18.dp))
-                                        }
-                                        IconButton(onClick = { onDeleteProject(proj) }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete project", tint = cs.error, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                            }
+                items(filteredWallpapers.chunked(2)) { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        pair.forEach { wp ->
+                            WallpaperTile(
+                                item = wp,
+                                selected = wp.id == selectedWallpaperId,
+                                isFavorite = wp.id in favoriteWallpaperIds,
+                                onToggleFavorite = { onToggleFavorite(wp.id) },
+                                onSelect = { onSelectWallpaper(wp) },
+                                onDelete = { onDeleteCustomWallpaper(wp) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            if (activeFilter == GalleryFilter.ALL && filteredProjects.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Saved Creations (${filteredProjects.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onBackground,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(filteredProjects, key = { it.id }) { proj ->
+                            SavedProjectCard(
+                                project = proj,
+                                onPreview = { onPreviewAndApplyProject(proj) },
+                                onEdit = { onOpenProject(proj) },
+                                onDuplicate = { onDuplicateProject(proj) },
+                                onDelete = { onDeleteProject(proj) },
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Photo & Curated Wallpapers Grid Header
-        item {
-            Text(
-                text = "Photos & Studio Collection",
-                style = MaterialTheme.typography.titleMedium,
-                color = cs.onBackground,
-            )
-        }
-
-        // 2-column rows inside LazyColumn
-        items(wallpapers.chunked(2)) { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                pair.forEach { wp ->
-                    WallpaperTile(
-                        item = wp,
-                        selected = wp.id == selectedWallpaperId,
-                        onSelect = { onSelectWallpaper(wp) },
-                        onDelete = { onDeleteCustomWallpaper(wp) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (pair.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
+        // ── Prominent Pill "+ Create New" Action Button ────────────────────────
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            Button(
+                onClick = { showCreateChooser = true },
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("library_import_button"),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Create New", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
         }
     }
@@ -268,16 +398,18 @@ fun LibraryScreen(
 private fun WallpaperTile(
     item: WallpaperItem,
     selected: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(if (selected) 2.5.dp else 1.dp, if (selected) cs.primary else cs.outlineVariant),
         modifier = modifier
-            .aspectRatio(0.58f)
+            .aspectRatio(0.68f)
             .clickable(onClick = onSelect)
             .testTag("wallpaper_card_${item.id}"),
     ) {
@@ -299,31 +431,63 @@ private fun WallpaperTile(
                 modifier = Modifier.fillMaxSize(),
             )
 
+            // Selected checkmark top-left
             if (selected) {
                 Surface(
                     shape = CircleShape,
                     color = cs.primary,
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp).size(26.dp),
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp).size(24.dp),
                 ) {
                     Icon(
                         Icons.Rounded.CheckCircle,
                         contentDescription = "Selected",
                         tint = cs.onPrimary,
-                        modifier = Modifier.padding(3.dp),
+                        modifier = Modifier.padding(2.dp),
                     )
                 }
             }
+
+            // Heart favorite button top-right (48dp touch target)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleFavorite)
+                    .testTag("favorite_toggle_${item.id}"),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.42f)),
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
+                        tint = if (isFavorite) PdCrimson else Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
             if (!item.isBundled) {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(onClick = onDelete),
                 ) {
                     Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f)) {
                         Icon(
                             Icons.Rounded.DeleteOutline,
                             contentDescription = "Remove imported photo",
                             tint = Color.White,
-                            modifier = Modifier.padding(6.dp).size(18.dp),
+                            modifier = Modifier.padding(6.dp).size(16.dp),
                         )
                     }
                 }
@@ -333,25 +497,80 @@ private fun WallpaperTile(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.82f))))
-                    .padding(10.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.76f))))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
-                Column {
-                    Text(
-                        text = item.title,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                Text(
+                    text = item.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedProjectCard(
+    project: DepthProject,
+    onPreview: () -> Unit,
+    onEdit: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cs.surface,
+        border = BorderStroke(1.dp, cs.outlineVariant),
+        modifier = Modifier.width(164.dp),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .background(cs.surfaceVariant)
+                    .clickable(onClick = onPreview)
+            ) {
+                if (!project.thumbnailPath.isNullOrBlank() && File(project.thumbnailPath).exists()) {
+                    AsyncImage(
+                        model = File(project.thumbnailPath),
+                        contentDescription = project.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    Text(
-                        text = item.subtitle,
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                } else {
+                    Icon(
+                        Icons.Rounded.Wallpaper,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.Center),
                     )
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(project.name, style = MaterialTheme.typography.titleSmall, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${project.config.clockFont.label} · ${project.config.sceneEffectMode.label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Edit project", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDuplicate) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate project", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete project", tint = cs.error, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }

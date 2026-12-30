@@ -252,6 +252,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleFavoriteWallpaper(wallpaperId: String) {
+        updateConfig(recordUndo = false) { cfg ->
+            val next = if (wallpaperId in cfg.favoriteWallpaperIds) {
+                cfg.favoriteWallpaperIds - wallpaperId
+            } else {
+                cfg.favoriteWallpaperIds + wallpaperId
+            }
+            cfg.copy(favoriteWallpaperIds = next)
+        }
+    }
+
     fun createCameraCaptureUri(): Uri {
         return wallpaperRepository.createTempCameraCaptureUri().also { pendingCameraUri = it }
     }

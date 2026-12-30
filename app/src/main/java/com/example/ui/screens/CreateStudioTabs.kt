@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -32,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,13 +68,13 @@ internal fun StudioSectionCard(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = cs.surfaceVariant,
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+            Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
             content()
         }
     }
@@ -80,11 +82,92 @@ internal fun StudioSectionCard(
 
 @Composable
 internal fun ClockTabContent(
-    cfg: DepthConfig,
+    uiState: MainUiState,
+    cityQuery: String,
+    onCityQueryChange: (String) -> Unit,
     onUpdateConfig: (Boolean, (DepthConfig) -> DepthConfig) -> Unit,
+    onOpenAllFonts: () -> Unit,
+    onSearchCities: (String) -> Unit,
+    onSelectCity: (CitySuggestion) -> Unit,
+    onRefreshWeather: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val cfg = uiState.config
+    val sizePercent = (((cfg.clockSizeSp - 56f) / (180f - 56f)) * 100f).roundToInt().coerceIn(0, 100)
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // ── Reference Panel 3 Priority Section: "Font Style" Aa Strip + Clock Size ──
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Font Style",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onBackground,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenAllFonts)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("customize_view_all_fonts"),
+                ) {
+                    Text("View all", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                ClockFontFamily.entries.forEach { font ->
+                    val selected = cfg.clockFont == font
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) cs.primary.copy(alpha = 0.14f) else cs.surface,
+                        border = BorderStroke(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) cs.primary else cs.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .size(width = 60.dp, height = 56.dp)
+                            .clickable { onUpdateConfig(true) { it.copy(clockFont = font) } }
+                            .testTag("font_card_${font.name.lowercase()}"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Aa",
+                                fontFamily = font.toComposeFontFamily(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 22.sp,
+                                color = if (selected) cs.primary else cs.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+
+            LabeledSlider(
+                label = "Clock Size",
+                valueText = "$sizePercent%",
+                value = cfg.clockSizeSp,
+                range = 56f..180f,
+                onChange = { v -> onUpdateConfig(false) { it.copy(clockSizeSp = v) } },
+            )
+        }
+
         StudioSectionCard("Clock Style & Alignment") {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -147,67 +230,30 @@ internal fun ClockTabContent(
             )
         }
 
-        StudioSectionCard("Precision Size & Position") {
-            LabeledSlider(
-                label = "Size",
-                valueText = "${cfg.clockSizeSp.roundToInt()} u",
-                value = cfg.clockSizeSp,
-                range = 56f..180f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(clockSizeSp = v) } },
-            )
-            LabeledSlider(
-                label = "Height Stretch",
-                valueText = "${(cfg.clockHeightScale * 100).roundToInt()}%",
-                value = cfg.clockHeightScale,
-                range = 0.70f..1.45f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(clockHeightScale = v) } },
-            )
-            LabeledSlider(
-                label = "Width Scale",
-                valueText = "${(cfg.clockWidthScale * 100).roundToInt()}%",
-                value = cfg.clockWidthScale,
-                range = 0.70f..1.30f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(clockWidthScale = v) } },
-            )
-            LabeledSlider(
-                label = "Weight",
-                valueText = "${cfg.clockWeightValue}",
-                value = cfg.clockWeightValue.toFloat(),
-                range = 200f..900f,
-                onChange = { v ->
-                    val snapped = ((v / 100f).roundToInt() * 100).coerceIn(200, 900)
-                    onUpdateConfig(false) { it.copy(clockWeightValue = snapped) }
-                },
-            )
-            LabeledSlider(
-                label = "Letter Spacing",
-                valueText = "${cfg.clockLetterSpacingSp.roundToInt()} sp",
-                value = cfg.clockLetterSpacingSp,
-                range = -8f..16f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(clockLetterSpacingSp = v) } },
-            )
-            LabeledSlider(
-                label = "Horizontal Position",
-                valueText = "${(cfg.clockOffsetX * 100).roundToInt()}%",
-                value = cfg.clockOffsetX,
-                range = -0.40f..0.40f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(clockOffsetX = v) } },
-            )
-            LabeledSlider(
-                label = "Vertical Position",
-                valueText = "${(cfg.clockOffsetY * 100).roundToInt()}%",
-                value = cfg.clockOffsetY,
-                range = -0.12f..0.65f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(clockOffsetY = v) } },
-            )
+        StudioSectionCard("Precision Dimensions & Position") {
+            LabeledSlider("Height Stretch", "${(cfg.clockHeightScale * 100).roundToInt()}%", cfg.clockHeightScale, 0.70f..1.45f) { v ->
+                onUpdateConfig(false) { it.copy(clockHeightScale = v) }
+            }
+            LabeledSlider("Width Scale", "${(cfg.clockWidthScale * 100).roundToInt()}%", cfg.clockWidthScale, 0.70f..1.30f) { v ->
+                onUpdateConfig(false) { it.copy(clockWidthScale = v) }
+            }
+            LabeledSlider("Weight", "${cfg.clockWeightValue}", cfg.clockWeightValue.toFloat(), 200f..900f) { v ->
+                val snapped = ((v / 100f).roundToInt() * 100).coerceIn(200, 900)
+                onUpdateConfig(false) { it.copy(clockWeightValue = snapped) }
+            }
+            LabeledSlider("Letter Spacing", "${cfg.clockLetterSpacingSp.roundToInt()} sp", cfg.clockLetterSpacingSp, -8f..16f) { v ->
+                onUpdateConfig(false) { it.copy(clockLetterSpacingSp = v) }
+            }
+            LabeledSlider("Horizontal Position", "${(cfg.clockOffsetX * 100).roundToInt()}%", cfg.clockOffsetX, -0.40f..0.40f) { v ->
+                onUpdateConfig(false) { it.copy(clockOffsetX = v) }
+            }
+            LabeledSlider("Vertical Position", "${(cfg.clockOffsetY * 100).roundToInt()}%", cfg.clockOffsetY, -0.12f..0.65f) { v ->
+                onUpdateConfig(false) { it.copy(clockOffsetY = v) }
+            }
             if (cfg.clockStyle == ClockStylePreset.STACKED_BOLD) {
-                LabeledSlider(
-                    label = "Stacked Line Spacing",
-                    valueText = "${(cfg.clockLineHeightFactor * 100).roundToInt()}%",
-                    value = cfg.clockLineHeightFactor,
-                    range = 0.70f..1.25f,
-                    onChange = { v -> onUpdateConfig(false) { it.copy(clockLineHeightFactor = v) } },
-                )
+                LabeledSlider("Stacked Line Spacing", "${(cfg.clockLineHeightFactor * 100).roundToInt()}%", cfg.clockLineHeightFactor, 0.70f..1.25f) { v ->
+                    onUpdateConfig(false) { it.copy(clockLineHeightFactor = v) }
+                }
             }
             TextButton(
                 onClick = {
@@ -225,7 +271,7 @@ internal fun ClockTabContent(
             ) { Text("Reset Clock Layout") }
         }
 
-        StudioSectionCard("Time & Date Format") {
+        StudioSectionCard("Time, Date & Widgets") {
             ToggleRow("24-Hour Time", "Off uses 12-hour format", cfg.use24HourFormat) { v ->
                 onUpdateConfig(true) { it.copy(use24HourFormat = v) }
             }
@@ -248,6 +294,74 @@ internal fun ClockTabContent(
                         )
                     }
                 }
+            }
+            ToggleRow("Show Weather", "Real Open-Meteo data via manual city search", cfg.showWeatherWidget) { v ->
+                onUpdateConfig(true) { it.copy(showWeatherWidget = v) }
+            }
+            if (cfg.showWeatherWidget) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = cityQuery,
+                        onValueChange = onCityQueryChange,
+                        singleLine = true,
+                        label = { Text("Search city") },
+                        modifier = Modifier.weight(1f).testTag("weather_city_input"),
+                    )
+                    Button(
+                        onClick = { onSearchCities(cityQuery) },
+                        enabled = !uiState.weatherLoading,
+                        modifier = Modifier.height(52.dp),
+                    ) {
+                        if (uiState.weatherLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.onPrimary)
+                        } else {
+                            Icon(Icons.Rounded.Search, contentDescription = "Search city")
+                        }
+                    }
+                }
+                uiState.cityResults.forEach { city ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = cs.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectCity(city)
+                                onCityQueryChange(city.name)
+                            }
+                            .padding(vertical = 2.dp),
+                    ) {
+                        Text(city.displayLabel, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+                    }
+                }
+                val weather = uiState.weather
+                if (weather != null && !weather.isError && !weather.temperatureC.isNaN()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val staleTag = if (weather.isStale()) " (stale)" else ""
+                        Text(
+                            "${weather.cityName}: ${weather.temperatureC.roundToInt()}°C · ${weather.conditionLabel}$staleTag",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.primary,
+                        )
+                        TextButton(onClick = onRefreshWeather) { Text("Refresh") }
+                    }
+                }
+            }
+            ToggleRow("Show Caption Tag", "Optional minimal chip at bottom", cfg.showCaptionTag) { v ->
+                onUpdateConfig(true) { it.copy(showCaptionTag = v) }
+            }
+            if (cfg.showCaptionTag) {
+                OutlinedTextField(
+                    value = cfg.captionText,
+                    onValueChange = { txt -> onUpdateConfig(false) { it.copy(captionText = txt.take(40)) } },
+                    singleLine = true,
+                    label = { Text("Caption text") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -296,79 +410,74 @@ internal fun ImageTabContent(
         }
 
         StudioSectionCard("Background Layer Transform") {
-            LabeledSlider(
-                label = "Zoom",
-                valueText = "${(cfg.bgScale * 100).roundToInt()}%",
-                value = cfg.bgScale,
-                range = 0.8f..2.5f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(bgScale = v) } },
-            )
-            LabeledSlider(
-                label = "Horizontal Offset",
-                valueText = "${(cfg.bgOffsetX * 100).roundToInt()}%",
-                value = cfg.bgOffsetX,
-                range = -0.50f..0.50f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(bgOffsetX = v) } },
-            )
-            LabeledSlider(
-                label = "Vertical Offset",
-                valueText = "${(cfg.bgOffsetY * 100).roundToInt()}%",
-                value = cfg.bgOffsetY,
-                range = -0.50f..0.50f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(bgOffsetY = v) } },
-            )
-            LabeledSlider(
-                label = "Rotation",
-                valueText = "${cfg.bgRotationDeg.roundToInt()}°",
-                value = cfg.bgRotationDeg,
-                range = -45f..45f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(bgRotationDeg = v) } },
-            )
-            TextButton(
-                onClick = {
-                    onUpdateConfig(true) {
-                        it.copy(bgScale = 1f, bgOffsetX = 0f, bgOffsetY = 0f, bgRotationDeg = 0f)
-                    }
-                },
-            ) { Text("Reset Background") }
+            LabeledSlider("Zoom", "${(cfg.bgScale * 100).roundToInt()}%", cfg.bgScale, 0.8f..2.5f) { v ->
+                onUpdateConfig(false) { it.copy(bgScale = v) }
+            }
+            LabeledSlider("Horizontal Offset", "${(cfg.bgOffsetX * 100).roundToInt()}%", cfg.bgOffsetX, -0.50f..0.50f) { v ->
+                onUpdateConfig(false) { it.copy(bgOffsetX = v) }
+            }
+            LabeledSlider("Vertical Offset", "${(cfg.bgOffsetY * 100).roundToInt()}%", cfg.bgOffsetY, -0.50f..0.50f) { v ->
+                onUpdateConfig(false) { it.copy(bgOffsetY = v) }
+            }
+            LabeledSlider("Rotation", "${cfg.bgRotationDeg.roundToInt()}°", cfg.bgRotationDeg, -45f..45f) { v ->
+                onUpdateConfig(false) { it.copy(bgRotationDeg = v) }
+            }
+            TextButton(onClick = { onUpdateConfig(true) { it.copy(bgScale = 1f, bgOffsetX = 0f, bgOffsetY = 0f, bgRotationDeg = 0f) } }) {
+                Text("Reset Background")
+            }
         }
 
         StudioSectionCard("Foreground Subject Transform") {
-            LabeledSlider(
-                label = "Zoom",
-                valueText = "${(cfg.subjectScale * 100).roundToInt()}%",
-                value = cfg.subjectScale,
-                range = 0.6f..2.0f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(subjectScale = v) } },
-            )
-            LabeledSlider(
-                label = "Horizontal Offset",
-                valueText = "${(cfg.subjectOffsetX * 100).roundToInt()}%",
-                value = cfg.subjectOffsetX,
-                range = -0.45f..0.45f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(subjectOffsetX = v) } },
-            )
-            LabeledSlider(
-                label = "Vertical Offset",
-                valueText = "${(cfg.subjectOffsetY * 100).roundToInt()}%",
-                value = cfg.subjectOffsetY,
-                range = -0.45f..0.45f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(subjectOffsetY = v) } },
-            )
-            LabeledSlider(
-                label = "Rotation",
-                valueText = "${cfg.subjectRotationDeg.roundToInt()}°",
-                value = cfg.subjectRotationDeg,
-                range = -45f..45f,
-                onChange = { v -> onUpdateConfig(false) { it.copy(subjectRotationDeg = v) } },
-            )
+            LabeledSlider("Zoom", "${(cfg.subjectScale * 100).roundToInt()}%", cfg.subjectScale, 0.6f..2.0f) { v ->
+                onUpdateConfig(false) { it.copy(subjectScale = v) }
+            }
+            LabeledSlider("Horizontal Offset", "${(cfg.subjectOffsetX * 100).roundToInt()}%", cfg.subjectOffsetX, -0.45f..0.45f) { v ->
+                onUpdateConfig(false) { it.copy(subjectOffsetX = v) }
+            }
+            LabeledSlider("Vertical Offset", "${(cfg.subjectOffsetY * 100).roundToInt()}%", cfg.subjectOffsetY, -0.45f..0.45f) { v ->
+                onUpdateConfig(false) { it.copy(subjectOffsetY = v) }
+            }
+            LabeledSlider("Rotation", "${cfg.subjectRotationDeg.roundToInt()}°", cfg.subjectRotationDeg, -45f..45f) { v ->
+                onUpdateConfig(false) { it.copy(subjectRotationDeg = v) }
+            }
+            TextButton(onClick = { onUpdateConfig(true) { it.copy(subjectScale = 1f, subjectOffsetX = 0f, subjectOffsetY = 0f, subjectRotationDeg = 0f) } }) {
+                Text("Reset Foreground")
+            }
+        }
+
+        StudioSectionCard("Color Grading & Blur") {
+            LabeledSlider("Brightness", "${(cfg.bgBrightness * 100).roundToInt()}%", cfg.bgBrightness, -0.35f..0.35f) { v ->
+                onUpdateConfig(false) { it.copy(bgBrightness = v) }
+            }
+            LabeledSlider("Contrast", "${(cfg.bgContrast * 100).roundToInt()}%", cfg.bgContrast, 0.7f..1.5f) { v ->
+                onUpdateConfig(false) { it.copy(bgContrast = v) }
+            }
+            LabeledSlider("Saturation", "${(cfg.bgSaturation * 100).roundToInt()}%", cfg.bgSaturation, 0f..1.6f) { v ->
+                onUpdateConfig(false) { it.copy(bgSaturation = v) }
+            }
+            LabeledSlider("Temperature", "${(cfg.bgTemperature * 100).roundToInt()}", cfg.bgTemperature, -0.8f..0.8f) { v ->
+                onUpdateConfig(false) { it.copy(bgTemperature = v) }
+            }
+            LabeledSlider("Background Blur", "${cfg.backgroundBlurRadius.roundToInt()} px", cfg.backgroundBlurRadius, 0f..22f) { v ->
+                onUpdateConfig(false) { it.copy(backgroundBlurRadius = v) }
+            }
+            LabeledSlider("Dim Scrim", "${(cfg.backgroundDimAlpha * 100).roundToInt()}%", cfg.backgroundDimAlpha, 0f..0.55f) { v ->
+                onUpdateConfig(false) { it.copy(backgroundDimAlpha = v) }
+            }
             TextButton(
                 onClick = {
                     onUpdateConfig(true) {
-                        it.copy(subjectScale = 1f, subjectOffsetX = 0f, subjectOffsetY = 0f, subjectRotationDeg = 0f)
+                        it.copy(
+                            bgBrightness = 0f,
+                            bgContrast = 1f,
+                            bgSaturation = 1f,
+                            bgTemperature = 0f,
+                            backgroundBlurRadius = 0f,
+                            backgroundDimAlpha = 0.06f,
+                        )
                     }
                 },
-            ) { Text("Reset Foreground") }
+            ) { Text("Reset Color Adjustments") }
         }
     }
 }
@@ -416,20 +525,12 @@ internal fun DepthTabContent(
             checked = cfg.edgeDecontamination,
             onCheckedChange = { v -> onUpdateConfig(true) { it.copy(edgeDecontamination = v) } },
         )
-        LabeledSlider(
-            label = "Mask Threshold",
-            valueText = "${(cfg.maskThreshold * 100).roundToInt()}%",
-            value = cfg.maskThreshold,
-            range = 0.20f..0.80f,
-            onChange = { v -> onUpdateConfig(false) { it.copy(maskThreshold = v) } },
-        )
-        LabeledSlider(
-            label = "Edge Feather",
-            valueText = "${cfg.edgeFeatherPx.roundToInt()} px",
-            value = cfg.edgeFeatherPx,
-            range = 0f..9f,
-            onChange = { v -> onUpdateConfig(false) { it.copy(edgeFeatherPx = v) } },
-        )
+        LabeledSlider("Mask Threshold", "${(cfg.maskThreshold * 100).roundToInt()}%", cfg.maskThreshold, 0.20f..0.80f) { v ->
+            onUpdateConfig(false) { it.copy(maskThreshold = v) }
+        }
+        LabeledSlider("Edge Feather", "${cfg.edgeFeatherPx.roundToInt()} px", cfg.edgeFeatherPx, 0f..9f) { v ->
+            onUpdateConfig(false) { it.copy(edgeFeatherPx = v) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = onReprocessDepth, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -454,224 +555,48 @@ internal fun SceneTabContent(
     onUpdateConfig: (Boolean, (DepthConfig) -> DepthConfig) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    StudioSectionCard("3D Scene & Parallax") {
-        SceneEffectMode.entries.forEach { mode ->
-            val selected = cfg.sceneEffectMode == mode
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (selected) cs.primary.copy(alpha = 0.16f) else cs.surface,
-                border = BorderStroke(1.dp, if (selected) cs.primary else cs.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onUpdateConfig(true) { it.copy(sceneEffectMode = mode) } },
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(mode.label, style = MaterialTheme.typography.titleSmall, color = cs.onSurface, fontWeight = FontWeight.SemiBold)
-                    Text(mode.description, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                }
-            }
-        }
-        LabeledSlider(
-            label = "Scene Intensity",
-            valueText = "${(cfg.sceneIntensity * 100).roundToInt()}%",
-            value = cfg.sceneIntensity,
-            range = 0f..1f,
-            onChange = { v -> onUpdateConfig(false) { it.copy(sceneIntensity = v) } },
-        )
-        ToggleRow("Device Tilt Sensor", "Active during preview only to conserve battery", cfg.sceneTiltEnabled) { c ->
-            onUpdateConfig(true) { it.copy(sceneTiltEnabled = c) }
-        }
-        ToggleRow("Respect Reduced Motion", "Honors Android accessibility animation preferences", cfg.respectReducedMotion) { c ->
-            onUpdateConfig(true) { it.copy(respectReducedMotion = c) }
-        }
-    }
-}
-
-@Composable
-internal fun FontsTabContent(
-    cfg: DepthConfig,
-    onUpdateConfig: (Boolean, (DepthConfig) -> DepthConfig) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    StudioSectionCard("Clock Fonts (13 Bundled Open-Source Fonts)") {
-        val pairs = ClockFontFamily.entries.chunked(2)
-        pairs.forEach { rowFonts ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                rowFonts.forEach { font ->
-                    val selected = cfg.clockFont == font
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) cs.primary.copy(alpha = 0.18f) else cs.surface,
-                        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) cs.primary else cs.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onUpdateConfig(true) { it.copy(clockFont = font) } }
-                            .testTag("font_card_${font.name.lowercase()}"),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = "09:41",
-                                fontFamily = font.toComposeFontFamily(),
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = cs.onSurface,
-                            )
-                            Text(
-                                text = font.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) cs.primary else cs.onSurface,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = font.styleNote,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-                if (rowFonts.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun AdjustTabContent(
-    uiState: MainUiState,
-    cityQuery: String,
-    onCityQueryChange: (String) -> Unit,
-    onUpdateConfig: (Boolean, (DepthConfig) -> DepthConfig) -> Unit,
-    onSearchCities: (String) -> Unit,
-    onSelectCity: (CitySuggestion) -> Unit,
-    onRefreshWeather: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val cfg = uiState.config
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        StudioSectionCard("Photo & Color Grading") {
-            LabeledSlider("Brightness", "${(cfg.bgBrightness * 100).roundToInt()}%", cfg.bgBrightness, -0.35f..0.35f) { v ->
-                onUpdateConfig(false) { it.copy(bgBrightness = v) }
-            }
-            LabeledSlider("Contrast", "${(cfg.bgContrast * 100).roundToInt()}%", cfg.bgContrast, 0.7f..1.5f) { v ->
-                onUpdateConfig(false) { it.copy(bgContrast = v) }
-            }
-            LabeledSlider("Saturation", "${(cfg.bgSaturation * 100).roundToInt()}%", cfg.bgSaturation, 0f..1.6f) { v ->
-                onUpdateConfig(false) { it.copy(bgSaturation = v) }
-            }
-            LabeledSlider("Temperature", "${(cfg.bgTemperature * 100).roundToInt()}", cfg.bgTemperature, -0.8f..0.8f) { v ->
-                onUpdateConfig(false) { it.copy(bgTemperature = v) }
-            }
-            LabeledSlider("Background Blur", "${cfg.backgroundBlurRadius.roundToInt()} px", cfg.backgroundBlurRadius, 0f..22f) { v ->
-                onUpdateConfig(false) { it.copy(backgroundBlurRadius = v) }
-            }
-            LabeledSlider("Dim Scrim", "${(cfg.backgroundDimAlpha * 100).roundToInt()}%", cfg.backgroundDimAlpha, 0f..0.55f) { v ->
-                onUpdateConfig(false) { it.copy(backgroundDimAlpha = v) }
-            }
-            TextButton(
-                onClick = {
-                    onUpdateConfig(true) {
-                        it.copy(
-                            bgBrightness = 0f,
-                            bgContrast = 1f,
-                            bgSaturation = 1f,
-                            bgTemperature = 0f,
-                            backgroundBlurRadius = 0f,
-                            backgroundDimAlpha = 0.06f,
-                        )
-                    }
-                },
-            ) { Text("Reset Color Adjustments") }
-        }
-
-        StudioSectionCard("Optional Weather Widget (No Location Permission)") {
-            ToggleRow(
-                title = "Show Weather",
-                subtitle = "Real data via Open-Meteo using manual city search",
-                checked = cfg.showWeatherWidget,
-                onCheckedChange = { v -> onUpdateConfig(true) { it.copy(showWeatherWidget = v) } },
-            )
-            if (cfg.showWeatherWidget) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = cityQuery,
-                        onValueChange = onCityQueryChange,
-                        singleLine = true,
-                        label = { Text("Search city") },
-                        modifier = Modifier.weight(1f).testTag("weather_city_input"),
-                    )
-                    Button(
-                        onClick = { onSearchCities(cityQuery) },
-                        enabled = !uiState.weatherLoading,
-                        modifier = Modifier.height(52.dp),
-                    ) {
-                        if (uiState.weatherLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Rounded.Search, contentDescription = "Search city")
-                        }
-                    }
-                }
-                uiState.cityResults.forEach { city ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = cs.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onSelectCity(city)
-                                onCityQueryChange(city.name)
-                            }
-                            .padding(vertical = 2.dp),
-                    ) {
-                        Text(city.displayLabel, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
-                    }
-                }
-                val weather = uiState.weather
-                if (weather != null && !weather.isError && !weather.temperatureC.isNaN()) {
+        StudioSectionCard("3D Scene Mode") {
+            SceneEffectMode.entries.forEach { mode ->
+                val selected = cfg.sceneEffectMode == mode
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) cs.primary.copy(alpha = 0.12f) else cs.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, if (selected) cs.primary else cs.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onUpdateConfig(true) { it.copy(sceneEffectMode = mode) } },
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        val staleTag = if (weather.isStale()) " (stale)" else ""
-                        Text(
-                            "${weather.cityName}: ${weather.temperatureC.roundToInt()}°C · ${weather.conditionLabel}$staleTag",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.primary,
-                        )
-                        TextButton(onClick = onRefreshWeather) { Text("Refresh") }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(mode.label, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                            Text(mode.description, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                        RadioButton(selected = selected, onClick = { onUpdateConfig(true) { it.copy(sceneEffectMode = mode) } })
                     }
-                } else if (cfg.weatherCityLabel.isBlank()) {
-                    Text(
-                        "No city selected yet. Weather stays hidden until real data loads.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
                 }
+            }
+            LabeledSlider("Effect Intensity", "${(cfg.sceneIntensity * 100).roundToInt()}%", cfg.sceneIntensity, 0f..1f) { v ->
+                onUpdateConfig(false) { it.copy(sceneIntensity = v) }
+            }
+            ToggleRow("Device Tilt Sensor", "Active during preview only to conserve battery", cfg.sceneTiltEnabled) { c ->
+                onUpdateConfig(true) { it.copy(sceneTiltEnabled = c) }
+            }
+            ToggleRow("Respect Reduced Motion", "Honors Android accessibility animation preferences", cfg.respectReducedMotion) { c ->
+                onUpdateConfig(true) { it.copy(respectReducedMotion = c) }
             }
         }
 
-        StudioSectionCard("Optional Caption Tag") {
-            ToggleRow("Show Caption Chip", "Small bottom tag (optional)", cfg.showCaptionTag) { v ->
-                onUpdateConfig(true) { it.copy(showCaptionTag = v) }
-            }
-            if (cfg.showCaptionTag) {
-                OutlinedTextField(
-                    value = cfg.captionText,
-                    onValueChange = { txt -> onUpdateConfig(false) { it.copy(captionText = txt.take(40)) } },
-                    singleLine = true,
-                    label = { Text("Caption text") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+        StudioSectionCard("Lock Screen Preview Shortcuts") {
+            ToggleRow(
+                title = "Show Torch & Camera",
+                subtitle = "iPhone-style quick buttons in preview only (never baked into exported wallpaper)",
+                checked = cfg.showLockScreenShortcuts,
+                onCheckedChange = { c -> onUpdateConfig(true) { it.copy(showLockScreenShortcuts = c) } },
+            )
         }
     }
 }

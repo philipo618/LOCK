@@ -103,6 +103,10 @@ fun PhoneDevicePreviewFrame(
     showClockOverlay: Boolean = true,
     showSafeAreaGuides: Boolean = false,
     showCameraCutout: Boolean = true,
+    showLockScreenShortcuts: Boolean = config.showLockScreenShortcuts,
+    isTorchOn: Boolean = false,
+    onToggleTorch: (() -> Unit)? = null,
+    onOpenCamera: (() -> Unit)? = null,
     editTarget: PreviewEditTarget? = null,
     onUpdateConfig: ((Boolean, (DepthConfig) -> DepthConfig) -> Unit)? = null,
     onOverlapChanged: ((Int, Boolean) -> Unit)? = null,
@@ -160,6 +164,19 @@ fun PhoneDevicePreviewFrame(
                         .clip(CircleShape)
                         .background(Color(0xFF05070B))
                         .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                )
+            }
+
+            // iPhone-style bottom-left Torch & bottom-right Camera preview shortcuts
+            if (showLockScreenShortcuts && onToggleTorch != null && onOpenCamera != null) {
+                LockScreenQuickShortcutsRow(
+                    isTorchOn = isTorchOn,
+                    onToggleTorch = onToggleTorch,
+                    onOpenCamera = onOpenCamera,
+                    compact = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp),
                 )
             }
 
@@ -299,10 +316,11 @@ fun DepthSceneCanvas(
             return@LaunchedEffect
         }
         val boundsCopy = RectF(lastClockBounds)
+        val fg = foregroundBitmap
         val overlap = withContext(Dispatchers.Default) {
             val fgMatrix = DepthCompositionEngine.buildLayerMatrix(
-                bitmapW = foregroundBitmap!!.width,
-                bitmapH = foregroundBitmap.height,
+                bitmapW = fg.width,
+                bitmapH = fg.height,
                 frameW = fw,
                 frameH = fh,
                 scale = config.subjectScale,
@@ -310,7 +328,7 @@ fun DepthSceneCanvas(
                 offsetYFrac = config.subjectOffsetY,
                 rotationDeg = config.subjectRotationDeg,
             )
-            DepthCompositionEngine.computeClockOverlapPercent(boundsCopy, fgMatrix, foregroundBitmap)
+            DepthCompositionEngine.computeClockOverlapPercent(boundsCopy, fgMatrix, fg)
         }
         cb(overlap, true)
     }

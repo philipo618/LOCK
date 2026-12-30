@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,17 +22,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,8 +59,9 @@ import coil.compose.AsyncImage
 import com.example.data.model.DepthProcessingState
 import com.example.data.model.DepthProject
 import com.example.data.model.WallpaperItem
-import com.example.ui.components.PhoneDevicePreviewFrame
-import com.example.ui.theme.EmeraldStatus
+import com.example.ui.components.DepthSceneCanvas
+import com.example.ui.theme.OutfitFont
+import com.example.ui.theme.PdCrimson
 import com.example.ui.viewmodel.MainUiState
 import java.io.File
 
@@ -63,7 +70,11 @@ fun HomeScreen(
     uiState: MainUiState,
     onOpenCreate: () -> Unit,
     onOpenEffects: () -> Unit,
+    onOpenSceneEffect: () -> Unit,
     onOpenLibrary: () -> Unit,
+    onOpenThemes: () -> Unit,
+    onOpenFonts: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenLivePreview: () -> Unit,
     onSelectWallpaper: (WallpaperItem) -> Unit,
     onOpenProject: (DepthProject) -> Unit,
@@ -77,193 +88,192 @@ fun HomeScreen(
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = modifier.fillMaxSize(),
     ) {
-        // Brand Header
+        // ── Brand Header: Red PD + App Name + Settings Icon ────────────────────
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "PD",
+                        fontFamily = OutfitFont,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 24.sp,
+                        letterSpacing = (-0.8).sp,
+                        color = PdCrimson,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "PD Depth Effect",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
                         color = cs.onBackground,
                     )
-                    Text(
-                        text = "AI Depth Wallpaper & 3D Scene Studio",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
                 }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = cs.primary.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f)),
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("home_settings_button"),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (uiState.depthState) {
-                                        is DepthProcessingState.Ready -> EmeraldStatus
-                                        is DepthProcessingState.Processing -> cs.primary
-                                        else -> cs.onSurfaceVariant
-                                    }
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = when (uiState.depthState) {
-                                is DepthProcessingState.Ready -> "Depth Ready"
-                                is DepthProcessingState.Processing -> "Analyzing"
-                                else -> "Studio"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = cs.onBackground,
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        tint = cs.onBackground,
+                    )
                 }
             }
         }
 
-        // Featured Portrait Device Hero Preview
+        // ── Featured Hero Depth Preview Banner ─────────────────────────────────
         item {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = cs.surfaceVariant.copy(alpha = 0.50f),
-                border = BorderStroke(1.dp, cs.outlineVariant),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(352.dp)
+                    .clip(RoundedCornerShape(24.dp))
                     .clickable(onClick = onOpenLivePreview)
                     .testTag("home_hero_preview"),
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(14.dp),
-                ) {
-                    val proc = uiState.depthState as? DepthProcessingState.Processing
-                    if (proc != null) {
-                        LinearProgressIndicator(
-                            progress = { proc.progress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(50)),
-                            color = cs.primary,
-                            trackColor = cs.surface,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
+                DepthSceneCanvas(
+                    config = uiState.config,
+                    backgroundBitmap = uiState.baseBitmap,
+                    foregroundBitmap = uiState.foregroundBitmap,
+                    autoClockDark = autoDark,
+                    weather = uiState.weather,
+                    enableAmbientMotion = true,
+                    showClockOverlay = true,
+                    showSafeAreaGuides = false,
+                    statusBarTopFraction = uiState.targetMetrics.statusBarTopFraction,
+                    bottomSafeFraction = uiState.targetMetrics.bottomSafeFraction,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
-                    PhoneDevicePreviewFrame(
-                        targetMetrics = uiState.targetMetrics,
-                        config = uiState.config,
-                        backgroundBitmap = uiState.baseBitmap,
-                        foregroundBitmap = uiState.foregroundBitmap,
-                        autoClockDark = autoDark,
-                        weather = uiState.weather,
-                        enableAmbientMotion = true,
-                        showClockOverlay = true,
-                        showSafeAreaGuides = false,
-                        showCameraCutout = true,
-                        modifier = Modifier.height(340.dp),
+                val proc = uiState.depthState as? DepthProcessingState.Processing
+                if (proc != null) {
+                    LinearProgressIndicator(
+                        progress = { proc.progress },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(3.dp),
+                        color = cs.primary,
+                        trackColor = Color.Black.copy(alpha = 0.25f),
                     )
+                }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
+                // Bottom clean editorial overlay matching reference Panel 1
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color(0xFF060E1C).copy(alpha = 0.78f),
+                                    Color(0xFF060E1C).copy(alpha = 0.94f),
+                                )
+                            )
+                        )
+                        .padding(horizontal = 18.dp, vertical = 18.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                             Text(
-                                text = uiState.activeWallpaper?.title ?: "Featured Depth Wallpaper",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = "Create Stunning\nDepth Wallpapers",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                lineHeight = 25.sp,
                             )
-                            val subtitle = when (val ds = uiState.depthState) {
-                                is DepthProcessingState.Ready ->
-                                    "${ds.engineUsed}${if (ds.processingTimeMs > 0L) " · ${ds.processingTimeMs} ms" else ""} · ${uiState.targetMetrics.label}"
-                                is DepthProcessingState.Processing -> ds.stageLabel
-                                is DepthProcessingState.Fallback -> "No mask · ${ds.reason}"
-                                is DepthProcessingState.Error -> ds.message
-                                DepthProcessingState.Idle -> "Tap for full-screen preview & apply"
-                            }
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = subtitle,
+                                text = "Bring your photos to life with real depth effect.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                color = Color.White.copy(alpha = 0.80f),
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = cs.primary,
-                            modifier = Modifier.size(48.dp),
+
+                        Button(
+                            onClick = onOpenCreate,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = cs.primary,
+                                contentColor = cs.onPrimary,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("home_create_button"),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Fullscreen,
-                                    contentDescription = "Open full preview",
-                                    tint = cs.onPrimary,
-                                )
-                            }
+                            Text("Create Now", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Primary CTA Row
+        // ── 4 Quick Action Tiles Row ───────────────────────────────────────────
         item {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Button(
-                    onClick = onOpenCreate,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                        .testTag("home_create_button"),
-                ) {
-                    Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Create Depth", fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(
+                QuickActionTile(
+                    icon = Icons.Rounded.PhotoLibrary,
+                    label = "My\nWallpapers",
+                    iconTint = Color(0xFF38BDF8),
+                    iconBg = Color(0xFF38BDF8).copy(alpha = 0.16f),
+                    onClick = onOpenLibrary,
+                    testTag = "home_quick_library",
+                    modifier = Modifier.weight(1f),
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.Star,
+                    label = "Effects",
+                    iconTint = Color(0xFFFACC15),
+                    iconBg = Color(0xFFFACC15).copy(alpha = 0.16f),
                     onClick = onOpenEffects,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, cs.outline),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                        .testTag("home_scene_button"),
-                ) {
-                    Icon(Icons.Rounded.ViewInAr, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Scene Effect", fontWeight = FontWeight.SemiBold)
-                }
+                    testTag = "home_scene_button",
+                    modifier = Modifier.weight(1f),
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.Palette,
+                    label = "Themes",
+                    iconTint = Color(0xFFF472B6),
+                    iconBg = Color(0xFFF472B6).copy(alpha = 0.16f),
+                    onClick = onOpenThemes,
+                    testTag = "home_quick_themes",
+                    modifier = Modifier.weight(1f),
+                )
+                QuickActionTile(
+                    icon = Icons.Rounded.Settings,
+                    label = "Settings",
+                    iconTint = Color(0xFF94A3B8),
+                    iconBg = Color(0xFF94A3B8).copy(alpha = 0.16f),
+                    onClick = onOpenSettings,
+                    testTag = "home_quick_settings",
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
 
-        // Quick Curated Inspiration Strip
+        // ── Popular Features Section ───────────────────────────────────────────
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -271,12 +281,72 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Quick Styles",
+                    text = "Popular Features",
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onBackground,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenEffects)
+                        .padding(horizontal = 6.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = "See all",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.primary,
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PopularFeatureRow(
+                    icon = Icons.Rounded.Layers,
+                    iconColor = Color(0xFF2185FF),
+                    title = "Depth Effect",
+                    subtitle = "Place clock naturally behind isolated subject",
+                    onClick = onOpenCreate,
+                )
+                PopularFeatureRow(
+                    icon = Icons.Rounded.ViewInAr,
+                    iconColor = Color(0xFF16A34A),
+                    title = "3D Scene Effect",
+                    subtitle = "Subtle parallax tilt & layered motion",
+                    onClick = onOpenSceneEffect,
+                )
+                PopularFeatureRow(
+                    icon = Icons.Rounded.FontDownload,
+                    iconColor = Color(0xFF8B5CF6),
+                    title = "Font Library",
+                    subtitle = "13 bundled fonts for expressive lock clocks",
+                    onClick = onOpenFonts,
+                )
+            }
+        }
+
+        // ── Quick Inspiration Strip ────────────────────────────────────────────
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Studio Collection",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = cs.onBackground,
                 )
                 Text(
-                    text = "See all",
+                    text = "Gallery",
                     style = MaterialTheme.typography.labelLarge,
                     color = cs.primary,
                     modifier = Modifier
@@ -284,19 +354,19 @@ fun HomeScreen(
                         .padding(horizontal = 6.dp, vertical = 12.dp),
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(uiState.wallpapers.take(6), key = { it.id }) { wp ->
                     val selected = wp.id == uiState.config.selectedWallpaperId
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(
                             width = if (selected) 2.dp else 1.dp,
                             color = if (selected) cs.primary else cs.outlineVariant,
                         ),
                         modifier = Modifier
-                            .width(106.dp)
-                            .aspectRatio(0.58f)
+                            .width(102.dp)
+                            .aspectRatio(0.62f)
                             .clickable { onSelectWallpaper(wp) },
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -320,7 +390,7 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.75f))))
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.76f))))
                                     .padding(horizontal = 8.dp, vertical = 6.dp)
                             ) {
                                 Text(
@@ -338,12 +408,13 @@ fun HomeScreen(
             }
         }
 
-        // Recent Projects (if any saved)
+        // ── Recent Saved Creations (if any) ────────────────────────────────────
         if (uiState.projects.isNotEmpty()) {
             item {
                 Text(
-                    text = "Recent Projects",
+                    text = "Recent Creations",
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = cs.onBackground,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -351,18 +422,18 @@ fun HomeScreen(
                     items(uiState.projects.take(6), key = { it.id }) { proj ->
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = cs.surfaceVariant,
+                            color = cs.surface,
                             border = BorderStroke(1.dp, cs.outlineVariant),
                             modifier = Modifier
-                                .width(120.dp)
+                                .width(116.dp)
                                 .clickable { onOpenProject(proj) },
                         ) {
                             Column {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(140.dp)
-                                        .background(cs.surface)
+                                        .height(136.dp)
+                                        .background(cs.surfaceVariant)
                                 ) {
                                     if (!proj.thumbnailPath.isNullOrBlank() && File(proj.thumbnailPath).exists()) {
                                         AsyncImage(
@@ -395,57 +466,98 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
 
-        // Feature Highlight Cards
-        item {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
+@Composable
+private fun QuickActionTile(
+    icon: ImageVector,
+    label: String,
+    iconTint: Color,
+    iconBg: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surface,
+        border = BorderStroke(1.dp, cs.outlineVariant),
+        modifier = modifier
+            .height(92.dp)
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(iconBg),
             ) {
-                FeatureInfoCard(
-                    icon = Icons.Rounded.CenterFocusStrong,
-                    title = "On-Device AI",
-                    subtitle = "Private ML Kit + saliency masking",
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenCreate,
-                )
-                FeatureInfoCard(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "13 Pro Fonts",
-                    subtitle = "Layered depth typography",
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenCreate,
-                )
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
             }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurface,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                lineHeight = 12.sp,
+                maxLines = 2,
+            )
         }
     }
 }
 
 @Composable
-private fun FeatureInfoCard(
+private fun PopularFeatureRow(
     icon: ImageVector,
+    iconColor: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = cs.surfaceVariant,
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surface,
         border = BorderStroke(1.dp, cs.outlineVariant),
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(iconColor.copy(alpha = 0.14f)),
+            ) {
+                Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(20.dp))
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Icon(
-                imageVector = icon,
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(22.dp),
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         }
     }
 }

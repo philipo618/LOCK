@@ -20,20 +20,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -42,10 +42,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -54,25 +56,34 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.WallpaperCropDialog
 import com.example.ui.screens.CreateScreen
 import com.example.ui.screens.EffectsScreen
+import com.example.ui.screens.FontsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.LivePreviewScreen
+import com.example.ui.screens.SceneEffectScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ThemeScreen
 import com.example.ui.theme.PDDepthTheme
 import com.example.ui.viewmodel.MainViewModel
 import com.example.wallpaper.WallpaperHelper
 
-enum class AppDestination(
+enum class AppTab(
     val labelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String,
 ) {
     HOME(R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-    CREATE(R.string.nav_create, Icons.Rounded.Layers, Icons.Outlined.Layers, "nav_create"),
-    LIBRARY(R.string.nav_wallpapers, Icons.Rounded.PhotoLibrary, Icons.Outlined.PhotoLibrary, "nav_library"),
-    EFFECTS(R.string.nav_effects, Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_effects"),
+    GALLERY(R.string.nav_gallery, Icons.Rounded.PhotoLibrary, Icons.Outlined.PhotoLibrary, "nav_library"),
+    CUSTOMIZE(R.string.nav_create, Icons.Rounded.AutoFixHigh, Icons.Outlined.AutoFixHigh, "nav_create"),
     SETTINGS(R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings"),
+}
+
+enum class AppSubScreen {
+    EFFECTS,
+    SCENE_EFFECT,
+    FONTS,
+    THEME,
 }
 
 class MainActivity : ComponentActivity() {
@@ -87,7 +98,25 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val pendingCrop by viewModel.pendingCrop.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
-            var activeDestination by remember { mutableStateOf(AppDestination.HOME) }
+            var activeTab by remember { mutableStateOf(AppTab.HOME) }
+            val subBackStack = remember { mutableStateListOf<AppSubScreen>() }
+
+            fun openSubScreen(screen: AppSubScreen) {
+                if (subBackStack.lastOrNull() != screen) {
+                    subBackStack.add(screen)
+                }
+            }
+
+            fun popSubScreen() {
+                if (subBackStack.isNotEmpty()) {
+                    subBackStack.removeAt(subBackStack.lastIndex)
+                }
+            }
+
+            fun selectTab(tab: AppTab) {
+                subBackStack.clear()
+                activeTab = tab
+            }
 
             LaunchedEffect(Unit) {
                 viewModel.toastEvents.collect { msg -> snackbarHostState.showSnackbar(msg) }
@@ -104,6 +133,7 @@ class MainActivity : ComponentActivity() {
                 appearanceMode = uiState.config.appearanceMode,
             ) {
                 val cs = MaterialTheme.colorScheme
+                val activeSub = subBackStack.lastOrNull()
 
                 pendingCrop?.let { cropReq ->
                     WallpaperCropDialog(
@@ -125,25 +155,39 @@ class MainActivity : ComponentActivity() {
                             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                             bottomBar = {
                                 if (!useRail) {
-                                    NavigationBar(
-                                        containerColor = cs.surface,
-                                        windowInsets = WindowInsets.navigationBars,
-                                    ) {
-                                        AppDestination.entries.forEach { dest ->
-                                            val selected = activeDestination == dest
-                                            val label = stringResource(dest.labelRes)
-                                            NavigationBarItem(
-                                                selected = selected,
-                                                onClick = { activeDestination = dest },
-                                                icon = {
-                                                    Icon(
-                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                        contentDescription = label,
-                                                    )
-                                                },
-                                                label = { Text(label) },
-                                                modifier = Modifier.testTag(dest.testTag),
-                                            )
+                                    Box {
+                                        HorizontalDivider(
+                                            thickness = 0.75.dp,
+                                            color = cs.outlineVariant,
+                                        )
+                                        NavigationBar(
+                                            containerColor = cs.surface,
+                                            tonalElevation = 0.dp,
+                                            windowInsets = WindowInsets.navigationBars,
+                                        ) {
+                                            AppTab.entries.forEach { tab ->
+                                                val selected = activeSub == null && activeTab == tab
+                                                val label = stringResource(tab.labelRes)
+                                                NavigationBarItem(
+                                                    selected = selected,
+                                                    onClick = { selectTab(tab) },
+                                                    colors = NavigationBarItemDefaults.colors(
+                                                        selectedIconColor = cs.primary,
+                                                        selectedTextColor = cs.primary,
+                                                        indicatorColor = Color.Transparent,
+                                                        unselectedIconColor = cs.onSurfaceVariant,
+                                                        unselectedTextColor = cs.onSurfaceVariant,
+                                                    ),
+                                                    icon = {
+                                                        Icon(
+                                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                            contentDescription = label,
+                                                        )
+                                                    },
+                                                    label = { Text(label) },
+                                                    modifier = Modifier.testTag(tab.testTag),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -159,99 +203,134 @@ class MainActivity : ComponentActivity() {
                                         containerColor = cs.surface,
                                         modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
                                     ) {
-                                        AppDestination.entries.forEach { dest ->
-                                            val selected = activeDestination == dest
-                                            val label = stringResource(dest.labelRes)
+                                        AppTab.entries.forEach { tab ->
+                                            val selected = activeSub == null && activeTab == tab
+                                            val label = stringResource(tab.labelRes)
                                             NavigationRailItem(
                                                 selected = selected,
-                                                onClick = { activeDestination = dest },
+                                                onClick = { selectTab(tab) },
                                                 icon = {
                                                     Icon(
-                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                                         contentDescription = label,
                                                     )
                                                 },
                                                 label = { Text(label) },
-                                                modifier = Modifier.testTag(dest.testTag),
+                                                modifier = Modifier.testTag(tab.testTag),
                                             )
                                         }
                                     }
                                 }
 
                                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                    when (activeDestination) {
-                                        AppDestination.HOME -> HomeScreen(
+                                    when (activeSub) {
+                                        AppSubScreen.EFFECTS -> EffectsScreen(
                                             uiState = uiState,
-                                            onOpenCreate = { activeDestination = AppDestination.CREATE },
-                                            onOpenEffects = { activeDestination = AppDestination.EFFECTS },
-                                            onOpenLibrary = { activeDestination = AppDestination.LIBRARY },
-                                            onOpenLivePreview = { viewModel.setLivePreviewVisible(true) },
-                                            onSelectWallpaper = viewModel::selectWallpaper,
-                                            onOpenProject = { proj ->
-                                                viewModel.openProject(proj)
-                                                activeDestination = AppDestination.CREATE
-                                            },
-                                        )
-
-                                        AppDestination.CREATE -> CreateScreen(
-                                            uiState = uiState,
-                                            onNavigateBack = { activeDestination = AppDestination.HOME },
-                                            onUpdateConfig = { record, fn -> viewModel.updateConfig(record, fn) },
-                                            onOverlapChanged = viewModel::updateOverlapMetrics,
-                                            onUndo = viewModel::undoConfig,
-                                            onRedo = viewModel::redoConfig,
-                                            onImportPhotoUri = { uri -> viewModel.startGalleryCropImport(uri) },
-                                            onCreateCameraUri = viewModel::createCameraCaptureUri,
-                                            onCameraCaptured = viewModel::handleCameraCaptureResult,
-                                            onReCropActive = viewModel::startReCropActiveWallpaper,
-                                            onReprocessDepth = viewModel::reprocessCurrentWallpaper,
-                                            onSaveManualMask = viewModel::saveManualMask,
-                                            onResetManualMask = viewModel::resetManualMask,
-                                            onSaveProject = viewModel::saveCurrentAsProject,
-                                            onOpenLivePreview = { viewModel.setLivePreviewVisible(true) },
-                                            onSearchCities = viewModel::searchWeatherCities,
-                                            onSelectCity = viewModel::selectWeatherCity,
-                                            onRefreshWeather = { viewModel.refreshWeather() },
-                                        )
-
-                                        AppDestination.LIBRARY -> LibraryScreen(
-                                            wallpapers = uiState.wallpapers,
-                                            projects = uiState.projects,
-                                            selectedWallpaperId = uiState.config.selectedWallpaperId,
-                                            onSelectWallpaper = { wp ->
-                                                viewModel.selectWallpaper(wp)
-                                                activeDestination = AppDestination.CREATE
-                                            },
-                                            onImportPhotoUri = { uri -> viewModel.startGalleryCropImport(uri) },
-                                            onCreateCameraUri = viewModel::createCameraCaptureUri,
-                                            onCameraCaptured = viewModel::handleCameraCaptureResult,
-                                            onReCropActive = viewModel::startReCropActiveWallpaper,
-                                            onDeleteCustomWallpaper = viewModel::deleteUserWallpaper,
-                                            onOpenProject = { proj ->
-                                                viewModel.openProject(proj)
-                                                activeDestination = AppDestination.CREATE
-                                            },
-                                            onDuplicateProject = viewModel::duplicateProject,
-                                            onDeleteProject = viewModel::deleteProject,
-                                            onPreviewAndApplyProject = { proj ->
-                                                viewModel.openProject(proj)
-                                                viewModel.setLivePreviewVisible(true)
-                                            },
-                                        )
-
-                                        AppDestination.EFFECTS -> EffectsScreen(
-                                            uiState = uiState,
+                                            onNavigateBack = ::popSubScreen,
+                                            onOpenSceneEffect = { openSubScreen(AppSubScreen.SCENE_EFFECT) },
                                             onUpdateConfig = { fn -> viewModel.updateConfig(true, fn) },
                                         )
 
-                                        AppDestination.SETTINGS -> SettingsScreen(
-                                            config = uiState.config,
-                                            wallpaperCapabilities = uiState.wallpaperCapabilities,
-                                            cacheSizeBytes = uiState.cacheSizeBytes,
-                                            onUpdateConfig = { fn -> viewModel.updateConfig(false, fn) },
-                                            onClearCache = viewModel::clearDepthCache,
-                                            onResetSettings = viewModel::resetVisualSettings,
+                                        AppSubScreen.SCENE_EFFECT -> SceneEffectScreen(
+                                            uiState = uiState,
+                                            onNavigateBack = ::popSubScreen,
+                                            onUpdateConfig = { fn -> viewModel.updateConfig(true, fn) },
                                         )
+
+                                        AppSubScreen.FONTS -> FontsScreen(
+                                            selectedFont = uiState.config.clockFont,
+                                            onSelectFont = { font ->
+                                                viewModel.updateConfig(true) { it.copy(clockFont = font) }
+                                            },
+                                            onNavigateBack = ::popSubScreen,
+                                        )
+
+                                        AppSubScreen.THEME -> ThemeScreen(
+                                            config = uiState.config,
+                                            onNavigateBack = ::popSubScreen,
+                                            onUpdateConfig = { fn -> viewModel.updateConfig(false, fn) },
+                                        )
+
+                                        null -> when (activeTab) {
+                                            AppTab.HOME -> HomeScreen(
+                                                uiState = uiState,
+                                                onOpenCreate = { selectTab(AppTab.CUSTOMIZE) },
+                                                onOpenEffects = { openSubScreen(AppSubScreen.EFFECTS) },
+                                                onOpenSceneEffect = { openSubScreen(AppSubScreen.SCENE_EFFECT) },
+                                                onOpenLibrary = { selectTab(AppTab.GALLERY) },
+                                                onOpenThemes = { openSubScreen(AppSubScreen.THEME) },
+                                                onOpenFonts = { openSubScreen(AppSubScreen.FONTS) },
+                                                onOpenSettings = { selectTab(AppTab.SETTINGS) },
+                                                onOpenLivePreview = { viewModel.setLivePreviewVisible(true) },
+                                                onSelectWallpaper = viewModel::selectWallpaper,
+                                                onOpenProject = { proj ->
+                                                    viewModel.openProject(proj)
+                                                    selectTab(AppTab.CUSTOMIZE)
+                                                },
+                                            )
+
+                                            AppTab.GALLERY -> LibraryScreen(
+                                                wallpapers = uiState.wallpapers,
+                                                projects = uiState.projects,
+                                                selectedWallpaperId = uiState.config.selectedWallpaperId,
+                                                favoriteWallpaperIds = uiState.config.favoriteWallpaperIds,
+                                                onToggleFavorite = viewModel::toggleFavoriteWallpaper,
+                                                onSelectWallpaper = { wp ->
+                                                    viewModel.selectWallpaper(wp)
+                                                    selectTab(AppTab.CUSTOMIZE)
+                                                },
+                                                onImportPhotoUri = { uri -> viewModel.startGalleryCropImport(uri) },
+                                                onCreateCameraUri = viewModel::createCameraCaptureUri,
+                                                onCameraCaptured = viewModel::handleCameraCaptureResult,
+                                                onReCropActive = viewModel::startReCropActiveWallpaper,
+                                                onDeleteCustomWallpaper = viewModel::deleteUserWallpaper,
+                                                onOpenProject = { proj ->
+                                                    viewModel.openProject(proj)
+                                                    selectTab(AppTab.CUSTOMIZE)
+                                                },
+                                                onDuplicateProject = viewModel::duplicateProject,
+                                                onDeleteProject = viewModel::deleteProject,
+                                                onPreviewAndApplyProject = { proj ->
+                                                    viewModel.openProject(proj)
+                                                    viewModel.setLivePreviewVisible(true)
+                                                },
+                                            )
+
+                                            AppTab.CUSTOMIZE -> CreateScreen(
+                                                uiState = uiState,
+                                                onNavigateBack = { selectTab(AppTab.HOME) },
+                                                onOpenFonts = { openSubScreen(AppSubScreen.FONTS) },
+                                                onUpdateConfig = { record, fn -> viewModel.updateConfig(record, fn) },
+                                                onOverlapChanged = viewModel::updateOverlapMetrics,
+                                                onUndo = viewModel::undoConfig,
+                                                onRedo = viewModel::redoConfig,
+                                                onImportPhotoUri = { uri -> viewModel.startGalleryCropImport(uri) },
+                                                onCreateCameraUri = viewModel::createCameraCaptureUri,
+                                                onCameraCaptured = viewModel::handleCameraCaptureResult,
+                                                onReCropActive = viewModel::startReCropActiveWallpaper,
+                                                onReprocessDepth = viewModel::reprocessCurrentWallpaper,
+                                                onSaveManualMask = viewModel::saveManualMask,
+                                                onResetManualMask = viewModel::resetManualMask,
+                                                onSaveProject = viewModel::saveCurrentAsProject,
+                                                onOpenLivePreview = { viewModel.setLivePreviewVisible(true) },
+                                                onSearchCities = viewModel::searchWeatherCities,
+                                                onSelectCity = viewModel::selectWeatherCity,
+                                                onRefreshWeather = { viewModel.refreshWeather() },
+                                                onShowMessage = viewModel::emitMessage,
+                                            )
+
+                                            AppTab.SETTINGS -> SettingsScreen(
+                                                config = uiState.config,
+                                                wallpaperCapabilities = uiState.wallpaperCapabilities,
+                                                cacheSizeBytes = uiState.cacheSizeBytes,
+                                                onOpenTheme = { openSubScreen(AppSubScreen.THEME) },
+                                                onOpenFonts = { openSubScreen(AppSubScreen.FONTS) },
+                                                onOpenCustomize = { selectTab(AppTab.CUSTOMIZE) },
+                                                onUpdateConfig = { fn -> viewModel.updateConfig(false, fn) },
+                                                onClearCache = viewModel::clearDepthCache,
+                                                onResetSettings = viewModel::resetVisualSettings,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -275,6 +354,7 @@ class MainActivity : ComponentActivity() {
                             onShare = { includeClock ->
                                 viewModel.shareCurrentWallpaper(this@MainActivity, includeClock)
                             },
+                            onShowMessage = viewModel::emitMessage,
                         )
                     }
                 }

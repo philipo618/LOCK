@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppThemePalette
 import com.example.data.model.AppearanceMode
@@ -105,6 +106,8 @@ class DepthPreferencesRepository(private val context: Context) {
         val APPEARANCE_MODE = stringPreferencesKey("appearance_mode")
         val EXPORT_QUALITY = stringPreferencesKey("export_quality")
         val PROJECTS_JSON = stringPreferencesKey("depth_projects_json")
+        val SHOW_LOCK_SHORTCUTS = booleanPreferencesKey("show_lock_screen_shortcuts")
+        val FAVORITE_WALLPAPERS = stringSetPreferencesKey("favorite_wallpaper_ids")
 
         // Obsolete lock-screen keys cleaned up gently during writes
         val OBSOLETE_KEYS = listOf(
@@ -232,6 +235,8 @@ class DepthPreferencesRepository(private val context: Context) {
             prefs[Keys.APPEARANCE_MODE] = updated.appearanceMode.name
             prefs[Keys.EXPORT_QUALITY] = updated.exportQuality.name
             prefs[Keys.MAX_PROCESSING_SIZE] = updated.maxProcessingSizePx.coerceIn(720, 1440)
+            prefs[Keys.SHOW_LOCK_SHORTCUTS] = updated.showLockScreenShortcuts
+            prefs[Keys.FAVORITE_WALLPAPERS] = updated.favoriteWallpaperIds
 
             // Gently remove deprecated lock-screen preference entries on update
             for (k in Keys.OBSOLETE_KEYS) {
@@ -320,6 +325,8 @@ class DepthPreferencesRepository(private val context: Context) {
             sceneIntensity = prefs[Keys.SCENE_INTENSITY] ?: 0.6f,
             sceneTiltEnabled = prefs[Keys.SCENE_TILT] ?: true,
             respectReducedMotion = prefs[Keys.RESPECT_REDUCED_MOTION] ?: true,
+            showLockScreenShortcuts = prefs[Keys.SHOW_LOCK_SHORTCUTS] ?: true,
+            favoriteWallpaperIds = prefs[Keys.FAVORITE_WALLPAPERS] ?: emptySet(),
             themePalette = migratedPalette,
             appearanceMode = safeEnum(prefs[Keys.APPEARANCE_MODE], AppearanceMode.DARK),
             exportQuality = safeEnum(prefs[Keys.EXPORT_QUALITY], ExportQuality.HIGH),

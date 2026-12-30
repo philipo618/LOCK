@@ -362,4 +362,25 @@ class PDDepthEffectRobolectricTest {
         )
         assertEquals(cfg, Json.decodeFromString<DepthConfig>(Json.encodeToString(cfg)))
     }
+
+    @Test
+    fun redesignConfigFavoritesShortcutsAndFontCategoriesWork() {
+        val cfg = DepthConfig(
+            showLockScreenShortcuts = false,
+            favoriteWallpaperIds = setOf("builtin_woman", "builtin_flower"),
+            themePalette = com.example.data.model.AppThemePalette.RED,
+        )
+        val decoded = Json.decodeFromString<DepthConfig>(Json.encodeToString(cfg))
+        assertEquals(cfg, decoded)
+        assertFalse(decoded.showLockScreenShortcuts)
+        assertTrue("builtin_woman" in decoded.favoriteWallpaperIds)
+
+        val modern = ClockFontFamily.entries.filter { it.category == com.example.data.model.FontCategory.MODERN }
+        val classic = ClockFontFamily.entries.filter { it.category == com.example.data.model.FontCategory.CLASSIC }
+        val elegant = ClockFontFamily.entries.filter { it.category == com.example.data.model.FontCategory.ELEGANT }
+        assertEquals(13, modern.size + classic.size + elegant.size)
+        assertTrue(elegant.isNotEmpty())
+        assertTrue(modern.isNotEmpty())
+        assertTrue(classic.isNotEmpty())
+    }
 }
