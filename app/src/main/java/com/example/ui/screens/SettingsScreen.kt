@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -87,6 +88,7 @@ fun SettingsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showHelpDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     if (showHelpDialog) {
         AlertDialog(
@@ -125,7 +127,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Custom Android Lock Screen with on-device Depth Effect segmentation. Photos and notifications stay strictly on-device with no cloud uploads and no credential storage.",
+                        "Custom Android Lock Screen with on-device 3D Depth Effect segmentation. Photos, depth masks, preferences, and notification previews stay on your device with no developer backend or account. Optional city weather requests use HTTPS to Open-Meteo, and Google ML Kit transmits encrypted performance and diagnostic telemetry (including per-installation diagnostic IDs).",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
@@ -137,6 +139,45 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showAboutDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            title = { Text("Privacy Policy", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "• Photos & Depth Masks: Processed and cached locally on your device. Never uploaded to developer servers.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "• Notifications: Read only if you enable Notification Access, kept strictly in memory to display lock-screen cards, and never stored or transmitted.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "• Optional SIM Carrier Names: If you grant Phone State access, reads active carrier name and slot index only (never phone numbers, IMEI, or call logs).",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "• Optional Weather: Only when you search a city, the city name and selected coordinates are sent over HTTPS to Open-Meteo. No GPS permission is requested.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "• Google ML Kit Telemetry: On-device Selfie Segmentation does not send images to Google, but the SDK transmits encrypted performance and diagnostic telemetry (device/app info, latency, error codes).",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "Public Privacy Policy URL: [PENDING — developer will add hosted HTTPS URL before Play Store publication]",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyDialog = false }) { Text("Close") }
             },
         )
     }
@@ -351,10 +392,18 @@ fun SettingsScreen(
                         onClick = { showHelpDialog = true },
                     )
                     SettingsNavRow(
+                        icon = Icons.Rounded.PrivacyTip,
+                        iconColor = Color(0xFF6366F1),
+                        title = "Privacy Policy",
+                        subtitle = "Data practices & hosted URL status",
+                        onClick = { showPrivacyDialog = true },
+                        testTag = "settings_privacy_policy",
+                    )
+                    SettingsNavRow(
                         icon = Icons.Rounded.Info,
                         iconColor = Color(0xFF0D9488),
                         title = "About App",
-                        subtitle = "Privacy, font licences & version info",
+                        subtitle = "Licenses, telemetry notice & version info",
                         onClick = { showAboutDialog = true },
                     )
                 }

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,8 +48,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +72,12 @@ import com.example.data.model.DepthConfig
 import com.example.system.LockScreenPermissions
 import com.example.system.LockScreenStatusSnapshot
 import com.example.ui.theme.EmeraldStatus
+
+private enum class PendingPermissionDisclosure {
+    OVERLAY,
+    NOTIFICATION_ACCESS,
+    READ_PHONE_STATE,
+}
 
 @Composable
 fun LockScreenActivationScreen(
@@ -114,6 +126,64 @@ fun LockScreenActivationScreen(
     val openIntent: (android.content.Intent, String) -> Unit = { intent, fallback ->
         runCatching { context.startActivity(intent) }
             .onFailure { onShowMessage(fallback) }
+    }
+
+    var pendingDisclosure by remember { mutableStateOf<PendingPermissionDisclosure?>(null) }
+
+    pendingDisclosure?.let { kind ->
+        val (title, body, confirmLabel, tag) = when (kind) {
+            PendingPermissionDisclosure.OVERLAY -> DisclosureCopy(
+                title = "Display Over Other Apps",
+                body = "PD Depth Effect requests Overlay access solely so Android 10 and newer allow your custom 3D Depth Lock Screen to appear when you press the Power button.\n\nIt never draws deceptive pop-ups, never covers system security dialogs, and never replaces your real Android PIN, pattern, password, or fingerprint lock. You can disable this anytime in system Settings.",
+                confirmLabel = "Accept & Continue",
+                testTag = "disclosure_overlay_accept",
+            )
+            PendingPermissionDisclosure.NOTIFICATION_ACCESS -> DisclosureCopy(
+                title = "Notification Access Disclosure",
+                body = "PD Depth Effect reads active, non-ongoing notifications only to show tappable and dismissible notification cards on your lock screen.\n\nNotifications are kept strictly in device memory while the app runs—never saved to disk, never uploaded to any server, and never shared. Enable \"Hide Sensitive Previews\" to redact message contents while locked. You can revoke access anytime in system Settings.",
+                confirmLabel = "Accept & Continue",
+                testTag = "disclosure_notif_accept",
+            )
+            PendingPermissionDisclosure.READ_PHONE_STATE -> DisclosureCopy(
+                title = "Optional SIM Carrier Name Access",
+                body = "PD Depth Effect optionally uses Phone State permission solely to read your active Single or Dual SIM carrier names (e.g., for slot 1 and slot 2 status indicators) on the lock screen bar.\n\nIt never reads phone numbers, call logs, IMEI, IMSI, or contacts, and never transmits carrier data off your device. If you decline, single-SIM carrier fallback may still work without this permission.",
+                confirmLabel = "Accept & Continue",
+                testTag = "disclosure_phone_accept",
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDisclosure = null },
+            title = { Text(title, fontWeight = FontWeight.Bold) },
+            text = { Text(body, style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDisclosure = null
+                        when (kind) {
+                            PendingPermissionDisclosure.OVERLAY -> openIntent(
+                                LockScreenPermissions.buildOverlaySettingsIntent(context),
+                                "Unable to open Overlay settings on this device.",
+                            )
+                            PendingPermissionDisclosure.NOTIFICATION_ACCESS -> openIntent(
+                                LockScreenPermissions.buildNotificationListenerSettingsIntent(),
+                                "Unable to open Notification Access settings.",
+                            )
+                            PendingPermissionDisclosure.READ_PHONE_STATE -> phoneStateLauncher.launch(
+                                Manifest.permission.READ_PHONE_STATE,
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag(tag),
+                ) {
+                    Text(confirmLabel)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDisclosure = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     val statusColor = when {
@@ -257,10 +327,14 @@ fun LockScreenActivationScreen(
                         isOk = status.overlayGranted || !status.needsOverlayForBal,
                         actionLabel = if (status.overlayGranted) "Manage" else "Grant",
                         onAction = {
-                            openIntent(
-                                LockScreenPermissions.buildOverlaySettingsIntent(context),
-                                "Unable to open Overlay settings on this device.",
-                            )
+                            if (!status.overlayGranted) {
+                                pendingDisclosure = PendingPermissionDisclosure.OVERLAY
+                            } else {
+                                openIntent(
+                                    LockScreenPermissions.buildOverlaySettingsIntent(context),
+                                    "Unable to open Overlay settings on this device.",
+                                )
+                            }
                         },
                         testTag = "activation_overlay_row",
                     )
@@ -276,10 +350,14 @@ fun LockScreenActivationScreen(
                         isOk = status.notificationAccessGranted,
                         actionLabel = if (status.notificationAccessGranted) "Manage" else "Enable",
                         onAction = {
-                            openIntent(
-                                LockScreenPermissions.buildNotificationListenerSettingsIntent(),
-                                "Unable to open Notification Access settings.",
-                            )
+                            if (!status.notificationAccessGranted) {
+                                pendingDisclosure = PendingPermissionDisclosure.NOTIFICATION_ACCESS
+                            } else {
+                                openIntent(
+                                    LockScreenPermissions.buildNotificationListenerSettingsIntent(),
+                                    "Unable to open Notification Access settings.",
+                                )
+                            }
                         },
                         testTag = "activation_notif_access_row",
                     )
@@ -315,7 +393,7 @@ fun LockScreenActivationScreen(
                         actionLabel = if (status.readPhoneStateGranted) "Manage" else "Allow",
                         onAction = {
                             if (!status.readPhoneStateGranted) {
-                                phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                                pendingDisclosure = PendingPermissionDisclosure.READ_PHONE_STATE
                             } else {
                                 openIntent(
                                     LockScreenPermissions.buildAppDetailsIntent(context),
@@ -611,3 +689,10 @@ private fun ReadOnlyStatusRow(
         }
     }
 }
+
+private data class DisclosureCopy(
+    val title: String,
+    val body: String,
+    val confirmLabel: String,
+    val testTag: String,
+)

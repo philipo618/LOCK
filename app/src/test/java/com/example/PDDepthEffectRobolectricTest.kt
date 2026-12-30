@@ -162,6 +162,10 @@ class PDDepthEffectRobolectricTest {
             Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
             LockScreenPermissions.buildNotificationListenerSettingsIntent().action,
         )
+        assertEquals(
+            Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
+            LockScreenPermissions.buildBatteryOptimizationIntent(context).action,
+        )
         val snapshot = LockScreenPermissions.inspectStatus(
             context = context,
             isEnabledInApp = true,

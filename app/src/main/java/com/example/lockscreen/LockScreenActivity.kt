@@ -1,5 +1,6 @@
 package com.example.lockscreen
 
+import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -242,10 +243,9 @@ class LockScreenActivity : ComponentActivity() {
 
     private fun handleOpenNotification(item: LockNotificationItem) {
         val openAction = {
-            val sent = runCatching {
-                item.contentIntent?.send()
-                item.contentIntent != null
-            }.getOrDefault(false)
+            val sent = item.contentIntent?.let { pi ->
+                sendNotificationPendingIntent(this, pi)
+            } ?: false
             if (!sent) {
                 val launch = packageManager.getLaunchIntentForPackage(item.packageName)
                 if (launch != null) {
@@ -335,6 +335,36 @@ class LockScreenActivity : ComponentActivity() {
         fun finishIfActive(context: Context) {
             val intent = Intent(ACTION_FINISH_LOCK_SCREEN).setPackage(context.packageName)
             context.sendBroadcast(intent)
+        }
+
+        /**
+         * Safely sends a notification [PendingIntent] with explicit sender-side background
+         * activity launch opt-in on Android 14+ (preferring ALLOW_IF_VISIBLE on API 36+).
+         */
+        fun sendNotificationPendingIntent(context: Context, pendingIntent: PendingIntent): Boolean {
+            return runCatching {
+                when {
+                    Build.VERSION.SDK_INT >= 36 -> {
+                        val options = ActivityOptions.makeBasic().apply {
+                            pendingIntentBackgroundActivityStartMode =
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+                        }
+                        pendingIntent.send(context, 0, null, null, null, null, options.toBundle())
+                    }
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                        @Suppress("DEPRECATION")
+                        val options = ActivityOptions.makeBasic().apply {
+                            pendingIntentBackgroundActivityStartMode =
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        }
+                        pendingIntent.send(context, 0, null, null, null, null, options.toBundle())
+                    }
+                    else -> {
+                        pendingIntent.send()
+                    }
+                }
+                true
+            }.getOrDefault(false)
         }
     }
 }

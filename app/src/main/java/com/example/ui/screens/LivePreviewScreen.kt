@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.DepthProcessingState
+import com.example.lockscreen.LockScreenActivity
 import com.example.lockscreen.LockScreenSurface
 import com.example.system.rememberBatteryStatus
 import com.example.system.rememberCarrierStatus
@@ -68,9 +69,9 @@ fun LivePreviewScreen(
             isTestMode = true,
             onDismissNotification = onDismissNotification,
             onOpenNotification = { item ->
-                val sent = runCatching {
-                    item.contentIntent?.send()
-                }.isSuccess
+                val sent = item.contentIntent?.let { pi ->
+                    LockScreenActivity.sendNotificationPendingIntent(context, pi)
+                } ?: false
                 if (!sent) {
                     val launchIntent = context.packageManager.getLaunchIntentForPackage(item.packageName)
                     if (launchIntent != null) {

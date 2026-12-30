@@ -1,7 +1,6 @@
 package com.example.system
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -127,17 +126,10 @@ object LockScreenPermissions {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    @SuppressLint("BatteryLife")
     fun buildBatteryOptimizationIntent(context: Context): Intent {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isIgnoringBatteryOptimizations(context)) {
-            Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:${context.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        } else {
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        // Use the general system settings list (never requires restricted REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).
+        return Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     fun buildBatteryOptimizationListIntent(): Intent {
